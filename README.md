@@ -80,8 +80,8 @@ If the matching secret is unset, the route returns 503 instead of running open.
 
 Base URL `https://public.missiveapp.com/v1`, bearer `MISSIVE_API_TOKEN`.
 
-- **Backfill** (`npm run missive:backfill`) walks the mailbox from now back 90 days. `GET /v1/conversations` is always called with `team_all` or `shared_label`, `limit` between 2 and 50, and `until` set to the previous page's oldest `last_activity_at`.
-- **Incremental** (`npm run missive:sync` or the cron route) overlaps the stored cursor by 6 hours and upserts. With no cursor yet it pulls the last 2 days and tells you to backfill.
+- **Backfill** walks the mailbox from newest mail back 90 days. Each cron run has a 240 second budget so it can finish inside Vercel Hobby's 300 second limit. It writes each page as it goes and stores the next Missive `until` cursor on `sync_state.backfill_until`. The following run continues toward older conversations instead of starting over. Conversations whose `last_activity_at` already matches `threads.last_message_at` are not fetched again, and message bodies we already stored are not downloaded again. When the 90-day window is covered, `backfill_complete` is set and the sync cursor advances to now.
+- **Incremental** (`npm run missive:sync` or `/api/cron/sync`) is that same job. Until the backfill flag is set it keeps resuming the historical walk. After that it overlaps the cursor by 6 hours. A lock older than 6 minutes is treated as stale, because a killed function may not reach `finally`.
 - A sync lock row skips a second run while one is in progress. The lock expires after 30 minutes so a crashed job does not stick.
 - Clients match on Missive shared labels first (name, then id learned from the API), then on an email domain that belongs to exactly one client. Consumer and tool domains (`gmail.com`, `mailchimp.com`, …) never assign a client by themselves. The conversation assignee becomes the thread's AM.
 - Messages and threads upsert on `(platform, external_id)`.
@@ -158,7 +158,7 @@ Build does not run the seed. Migrate runs before `next build` so the database ex
 
 ## Data model
 
-`clients`, `client_domains`, `ams`, `client_ams`, `channels`, `threads`, `messages`, `drafts`, `audit_log`. Threads and messages are unique on `(platform, external_id)`. Threads store `reply_from_address`, the D&Z alias a reply draft should use. Messages store direction, sender, recipients, subject, text, html, `sent_at`, and the raw provider JSON. `read_states` tracks per-AM unread. `sync_state` stores the Missive cursor.
+`clients`, `client_domains`, `ams`, `client_ams`, `channels`, `threads`, `messages`, `drafts`, `audit_log`. Threads and messages are unique on `(platform, external_id)`. Threads store `reply_from_address`, the D&Z alias a reply draft should use, and `last_message_at`, the Missive `last_activity_at` last imported. Messages store direction, sender, recipients, subject, text, html, `sent_at`, and the raw provider JSON. `read_states` tracks per-AM unread. `sync_state` stores the Missive cursor plus `backfill_until` and `backfill_complete` so a timed-out run can resume.
 
 ## Tests
 

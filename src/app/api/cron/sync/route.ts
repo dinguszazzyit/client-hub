@@ -19,7 +19,15 @@ async function run(request: Request) {
   for (const connector of stubConnectors) {
     stubs.push(await connector.sync());
   }
-  return Response.json({ ok: missive.ok, missive, stubs });
+  return Response.json({
+    ok: missive.ok,
+    imported_threads: missive.conversations,
+    imported_messages: missive.messages,
+    backfill_complete: missive.backfillComplete,
+    next_checkpoint: missive.nextCheckpoint,
+    missive,
+    stubs,
+  });
 }
 
 export const GET = run;
