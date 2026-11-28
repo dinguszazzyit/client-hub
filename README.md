@@ -76,6 +76,8 @@ Each signed-in email is matched to `ams.email`. `ams.role` is `am` or `admin`. `
 
 Approved rows live in `outbound_messages`. `/api/cron/sync` and `/api/cron/send` (same `CRON_SECRET`) claim each row by setting `status=sending`, deliver it, then mark `sent` or return it to `approved` until 3 attempts. Missive email is `POST /v1/drafts` with `send: true`, from `threads.reply_from_address`, and only if that address is on the agency domain or `MISSIVE_ALIASES`. Quo SMS is `POST /v1/messages` on `QUO_API_BASE` with `Authorization: $QUO_API_KEY`, from the Quo phone number id stored on the thread. Slack, Teams, and Monday adapters return `not connected`. ClickUp is not a client channel. Quo calls and messages are imported for every D&Z number from `GET /v1/phone-numbers`, then conversations, messages, and calls for that number. A thread is `not_client` with reason `unmatched` until it matches `client_phones`, a Quo contact email on a client domain, or the contact's company name. Admins assign those threads at `/review`, which stores the number in `client_phones`. The walk covers 90 days, resumes from `sync_state`, and stays under about 10 Quo requests per second.
 
+An account manager can click **Create task** on a client thread. The bot fills the task draft through `/api/bot/task-requests`. Approving it also approves a linked client reply, and the bot later records the ClickUp task. The Hub does not call ClickUp itself.
+
 API routes that are not the hub UI use their own bearer tokens and do not accept a browser session:
 
 - `POST /api/ingest` — `Authorization: Bearer $INGEST_API_KEY`

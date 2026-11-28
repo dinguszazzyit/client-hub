@@ -6,7 +6,7 @@ import type { NextRequest } from "next/server";
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
   if (
-    pathname.startsWith("/api/ingest") ||
+    pathname.startsWith("/api/bot") ||
     pathname.startsWith("/api/webhooks") ||
     pathname.startsWith("/api/cron") ||
     pathname.startsWith("/api/health") ||
