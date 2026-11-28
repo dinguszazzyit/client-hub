@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { missiveConfigured } from "@/lib/env";
 import { createMissiveClient } from "@/lib/missive/client";
 import { assertDraftWillNotSend, buildMissiveDraftPayload, draftRecipients, extractDraftResult } from "@/lib/missive/draft";
+import {
+  configuredFallbackAddress,
+  replyFromName,
+  resolveDraftFrom,
+} from "@/lib/missive/reply-from";
 import { plainTextToHtml, replySubject } from "@/lib/text";
 
 export async function createMissiveDraft(input: {
@@ -12,6 +17,7 @@ export async function createMissiveDraft(input: {
   threadId: string;
   body: string;
   subject?: string;
+  fromAddress?: string;
 }) {
   const thread = await prisma.thread.findUnique({
     where: { id: input.threadId },
@@ -35,8 +41,27 @@ export async function createMissiveDraft(input: {
 
   const subject = input.subject?.trim() || replySubject(thread.subject);
   const bodyHtml = plainTextToHtml(input.body);
-  const fromAddress = process.env.MISSIVE_FROM_ADDRESS?.trim() || input.actorEmail;
-  const fromName = process.env.MISSIVE_FROM_NAME?.trim() || input.actorName || fromAddress;
+  const known = await prisma.thread.findMany({
+    where: { clientId: input.clientId, replyFromAddress: { not: null } },
+    select: { replyFromAddress: true },
+    distinct: ["replyFromAddress"],
+  });
+  const resolved = resolveDraftFrom({
+    threadReplyFrom: thread.replyFromAddress,
+    requestedFrom: input.fromAddress,
+    knownAliases: known.flatMap((row) => (row.replyFromAddress ? [row.replyFromAddress] : [])),
+    fallback: configuredFallbackAddress(),
+  });
+  if (!resolved.ok) {
+    return { ok: false as const, status: 400, error: resolved.error };
+  }
+  const fromAddress = resolved.address;
+  const am = await prisma.am.findUnique({ where: { email: fromAddress } });
+  const fromName = replyFromName(fromAddress, {
+    fallbackAddress: configuredFallbackAddress(),
+    fallbackName: process.env.MISSIVE_FROM_NAME,
+    amName: am?.name,
+  });
 
   const payload = buildMissiveDraftPayload({
     subject,
@@ -57,6 +82,7 @@ export async function createMissiveDraft(input: {
       recipients,
       status: "failed",
       error: "MISSIVE_API_TOKEN is not set",
+      fromAddress,
     });
     return {
       ok: false as const,
@@ -80,6 +106,7 @@ export async function createMissiveDraft(input: {
       externalId: extracted.externalId,
       sourceUrl: extracted.sourceUrl || thread.sourceUrl,
       raw: response,
+      fromAddress,
     });
     return {
       ok: true as const,
@@ -87,6 +114,7 @@ export async function createMissiveDraft(input: {
       draftId: draft.id,
       externalId: extracted.externalId,
       sourceUrl: extracted.sourceUrl || thread.sourceUrl,
+      fromAddress,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Missive draft failed";
@@ -98,6 +126,7 @@ export async function createMissiveDraft(input: {
       recipients,
       status: "failed",
       error: message,
+      fromAddress,
     });
     return {
       ok: false as const,
@@ -114,6 +143,7 @@ async function recordDraft(args: {
   subject: string;
   bodyHtml: string;
   recipients: { address: string; name?: string }[];
+  fromAddress: string;
   status: "created" | "failed";
   externalId?: string;
   sourceUrl?: string | null;
@@ -150,6 +180,7 @@ async function recordDraft(args: {
           threadId: args.threadId,
           clientId: args.input.clientId,
           externalId: args.externalId ?? null,
+          fromAddress: args.fromAddress,
           send: false,
           error: args.error ?? null,
         },

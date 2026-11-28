@@ -95,8 +95,9 @@ model Thread {
   lastInboundAt  DateTime? @map("last_inbound_at")
   lastOutboundAt DateTime? @map("last_outbound_at")
   lastActivityAt DateTime? @map("last_activity_at")
-  assigneeAmId   String?   @map("assignee_am_id")
-  sourceUrl      String?   @map("source_url")
+  assigneeAmId     String?   @map("assignee_am_id")
+  replyFromAddress String?   @map("reply_from_address")
+  sourceUrl        String?   @map("source_url")
   sample         Boolean   @default(false)
   raw            Json?
   createdAt      DateTime  @default(now()) @map("created_at")

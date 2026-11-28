@@ -46,6 +46,7 @@ export async function handleIngest(payload: IngestPayload): Promise<IngestResult
     recipients: payload.recipients?.map((recipient) => ({
       name: recipient.name,
       address: recipient.address?.toLowerCase(),
+      field: recipient.field,
     })),
     sourceUrl: payload.sourceUrl,
     clientId,

@@ -28,7 +28,14 @@ export async function POST(request: Request) {
     return Response.json({ error: result.error, draftId: "draftId" in result ? result.draftId : undefined }, { status: result.status });
   }
   return Response.json(
-    { ok: true, draftId: result.draftId, externalId: result.externalId, sourceUrl: result.sourceUrl, sent: false },
+    {
+      ok: true,
+      draftId: result.draftId,
+      externalId: result.externalId,
+      sourceUrl: result.sourceUrl,
+      fromAddress: result.fromAddress,
+      sent: false,
+    },
     { status: 201 },
   );
 }

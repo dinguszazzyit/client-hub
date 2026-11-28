@@ -119,7 +119,7 @@ export async function getClientPage(id: string) {
   });
   if (!client) return null;
 
-  const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads] = await Promise.all([
+  const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, aliasRows] = await Promise.all([
     prisma.message.findMany({
       where: { clientId: id },
       orderBy: { sentAt: "desc" },
@@ -146,9 +146,15 @@ export async function getClientPage(id: string) {
       orderBy: { lastActivityAt: "desc" },
       take: 20,
     }),
+    prisma.thread.findMany({
+      where: { clientId: id, replyFromAddress: { not: null } },
+      select: { replyFromAddress: true },
+      distinct: ["replyFromAddress"],
+    }),
   ]);
 
-  return { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads };
+  const replyAliases = [...new Set(aliasRows.flatMap((row) => (row.replyFromAddress ? [row.replyFromAddress] : [])))].sort();
+  return { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, replyAliases };
 }
 
 export async function searchMessages(query: string) {

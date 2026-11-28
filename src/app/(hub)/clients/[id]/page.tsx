@@ -2,6 +2,7 @@ import { Composer } from "@/components/composer";
 import { HubFrame } from "@/components/hub-frame";
 import { Timeline } from "@/components/timeline";
 import { formatPair } from "@/lib/format";
+import { configuredFallbackAddress } from "@/lib/missive/reply-from";
 import { getActor } from "@/lib/session";
 import { getClientPage, markClientRead } from "@/lib/queries";
 import type { Metadata } from "next";
@@ -22,7 +23,7 @@ export default async function ClientPage({ params }: Params) {
   await markClientRead(actor.email, id);
   const page = await getClientPage(id);
   if (!page) notFound();
-  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads } = page;
+  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
   const outbound = formatPair(lastOutbound?.sentAt);
 
@@ -57,10 +58,13 @@ export default async function ClientPage({ params }: Params) {
         <div className="mt-6">
           <Composer
             clientId={client.id}
+            aliases={replyAliases}
+            fallbackAddress={configuredFallbackAddress()}
             threads={missiveThreads.map((thread) => ({
               id: thread.id,
               subject: thread.subject || "Untitled thread",
               platform: thread.platform,
+              replyFromAddress: thread.replyFromAddress,
             }))}
           />
         </div>
