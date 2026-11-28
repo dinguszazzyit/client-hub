@@ -1,3 +1,5 @@
+import { isBlockedClientDomain } from "@/lib/constants";
+
 const MARKETING_HOSTS = [
   "mailchimp.com",
   "hubspot.com",
@@ -41,7 +43,7 @@ export function classifyThread(input: ClassificationInput): { classification: "c
   for (const email of emails) {
     if (contacts.has(email)) return { classification: "client", reason: `known contact ${email}` };
     const domain = email.split("@")[1];
-    if (domain && domains.has(domain)) return { classification: "client", reason: `domain ${domain}` };
+    if (domain && !isBlockedClientDomain(domain) && domains.has(domain)) return { classification: "client", reason: `domain ${domain}` };
   }
   const heuristic = notClientReason(emails, input.subject, input.preview, input.headers);
   return { classification: "not_client", reason: heuristic ?? "no client match" };

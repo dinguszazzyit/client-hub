@@ -75,6 +75,9 @@ describe("Quo matching and rate limit", () => {
     ).toMatchObject({ clientId: "client-name", reason: "matched by company" });
     expect(matchQuoParticipant("+15556660000", null, index()).reason).toBe("unmatched");
     expect(
+      matchQuoParticipant("+15557770000", { emails: ["someone@gmail.com"], company: null }, index({ clientIdsByDomain: new Map([["gmail.com", ["wrong-client"]]]) })).reason,
+    ).toBe("unmatched");
+    expect(
       matchQuoParticipants(
         ["+15553330000", "+15554440000"],
         new Map([

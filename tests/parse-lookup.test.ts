@@ -1,7 +1,7 @@
 import { readFileSync } from "fs";
 import path from "path";
 import { describe, expect, it } from "vitest";
-import { channelPlatform, parseLookupCsv, parsePreferredChannels } from "../src/lib/seed/parse-lookup";
+import { channelPlatform, parseLookupCsv, parsePreferredChannels, splitRosterAddresses } from "../src/lib/seed/parse-lookup";
 import { plainTextToHtml } from "../src/lib/text";
 
 describe("am lookup csv", () => {
@@ -10,7 +10,10 @@ describe("am lookup csv", () => {
 
   it("parses every client, including quoted names", () => {
     expect(rows).toHaveLength(84);
-    expect(rows.find((row) => row.name === "Bloomkin, LLC.")?.domains).toEqual(["mac.com"]);
+    expect(rows.find((row) => row.name === "Bloomkin, LLC.")?.domains).toEqual([]);
+    expect(rows.find((row) => row.name === "BIC Corporation")?.domains).toEqual(["bicworld.com"]);
+    expect(rows.find((row) => row.name === "City Towings")?.domains).toEqual([]);
+    expect(rows.find((row) => row.name === "Spokane Exercise Equipment")?.domains).toEqual(["spokaneexercise.com"]);
     expect(rows.find((row) => row.name === "Hosting Clients (PE Dental, etc.)")?.domains).toEqual([]);
     const vitamins = rows.find((row) => row.name === "21st Century Vitamins");
     expect(vitamins?.domains).toContain("21stcenturyvitamins.com");
@@ -23,6 +26,13 @@ describe("am lookup csv", () => {
   });
 });
 
+describe("public email domains", () => {
+  it("keeps a company domain and stores a free-inbox address as a contact", () => {
+    const split = splitRosterAddresses("acme.com; gmail.com; pat@gmail.com; owner@acme.com");
+    expect(split.domains).toEqual(["acme.com"]);
+    expect(split.contacts).toEqual(["pat@gmail.com", "owner@acme.com"]);
+  });
+});
 describe("preferred channels", () => {
   it("splits planned channels and ignores placeholders", () => {
     expect(parsePreferredChannels("Email; (planned: airtable)")).toEqual(["Email", "airtable"]);
