@@ -4,6 +4,7 @@ import { createMissiveClient } from "@/lib/missive/client";
 import { plainTextToHtml, replySubject } from "@/lib/text";
 import { replyFromName } from "@/lib/missive/reply-from";
 import { NOT_CONNECTED, assertMissiveSendFrom } from "@/lib/outbound/policy";
+import { writeBackSentReply } from "@/lib/missive/writeback";
 import { sendQuoMessage } from "@/lib/quo/client";
 
 const STALE_SENDING_MS = 10 * 60 * 1000;
@@ -84,6 +85,13 @@ export async function sendApprovedOutbound(sender: OutboundSender = defaultSende
         where: { id: row.id },
         data: { status: "sent", sentAt: now, externalId: result.externalId, error: null },
       });
+      if (row.channel === "missive_email") {
+        await writeBackSentReply({
+          conversationId: row.thread.externalId,
+          actor: row.approvedByEmail || "an account manager",
+          at: now,
+        });
+      }
       await upsertNormalizedMessage({
         platform: platformForChannel(row.channel),
         externalId: result.externalId,

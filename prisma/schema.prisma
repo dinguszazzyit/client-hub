@@ -26,6 +26,7 @@ model Client {
   drafts   Draft[]
   reads    ReadState[]
   phones   ClientPhone[]
+  contacts ClientContact[]
   outbound OutboundMessage[]
 
   @@index([squad])
@@ -72,6 +73,19 @@ model ClientPhone {
   @@map("client_phones")
 }
 
+model ClientContact {
+  id        String   @id @default(cuid())
+  clientId  String   @map("client_id")
+  email     String
+  name      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([email])
+  @@index([clientId])
+  @@map("client_contacts")
+}
+
 model ClientAm {
   clientId  String   @map("client_id")
   amId      String   @map("am_id")
@@ -115,6 +129,11 @@ model Thread {
   assigneeAmId     String?   @map("assignee_am_id")
   replyFromAddress String?   @map("reply_from_address")
   quoPhoneNumberId String?   @map("quo_phone_number_id")
+  draftStatus      String?   @map("draft_status")
+  draftingStartedAt DateTime? @map("drafting_started_at")
+  classification   String?   @map("classification")
+  classificationReason String? @map("classification_reason")
+  classificationLocked Boolean @default(false) @map("classification_locked")
   sourceUrl        String?   @map("source_url")
   sample         Boolean   @default(false)
   raw            Json?
@@ -126,6 +145,7 @@ model Thread {
   messages Message[]
   drafts   Draft[]
   outbound OutboundMessage[]
+  reads    ThreadRead[]
 
   @@unique([platform, externalId])
   @@index([clientId, lastActivityAt])
@@ -234,6 +254,10 @@ model OutboundMessage {
   subject         String?
   body            String    @db.Text
   status          String    @default("draft")
+  source          String    @default("am")
+  cc              Json?
+  notesForAm      String?   @map("notes_for_am") @db.Text
+  sources         Json?
   approvedByEmail String?   @map("approved_by")
   approvedAt      DateTime? @map("approved_at")
   sentAt          DateTime? @map("sent_at")
@@ -249,4 +273,17 @@ model OutboundMessage {
   @@index([status, approvedAt])
   @@index([clientId, createdAt])
   @@map("outbound_messages")
+}
+
+model ThreadRead {
+  id         String   @id @default(cuid())
+  userEmail  String   @map("user_email")
+  amId       String?  @map("am_id")
+  threadId   String   @map("thread_id")
+  lastReadAt DateTime @map("last_read_at")
+  thread     Thread   @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@unique([userEmail, threadId])
+  @@index([threadId])
+  @@map("thread_reads")
 }

@@ -111,8 +111,10 @@ export function Shell({
               ) : null}
             </div>
           </form>
-          <p className="mt-3 text-[11px] leading-snug text-[#b7aea3]">{filtered.length} of {clients.length} clients</p>
-          <p className="text-[11px] leading-snug text-[#9c948a]">Drafts only. Nothing is sent from this hub.</p>
+          <p className="mt-3 text-[11px] leading-snug text-[#b7aea3]">
+            {filtersActive ? `${filtered.length} of ${clients.length} match these filters` : `${clients.length} clients`}
+          </p>
+          <p className="text-[11px] leading-snug text-[#9c948a]">Replies are sent only after an AM clicks Send.</p>
         </div>
         <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           {grouped.length === 0 ? <p className="px-2 py-6 text-sm text-[#b7aea3]">No clients match these filters.</p> : null}
@@ -133,7 +135,10 @@ export function Shell({
                         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${client.unread ? "bg-[#e7a07a]" : "bg-transparent"}`} aria-hidden />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
-                            <span className={`truncate text-sm ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>{client.name}</span>
+                            <span className={`truncate text-sm ${client.unread ? "font-semibold text-white" : ""} ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>{client.name}</span>
+                            {client.unreadCount > 0 ? (
+                              <span className="rounded-full bg-[#e7a07a] px-1.5 text-[10px] font-semibold text-[#1c1915]">{client.unreadCount}</span>
+                            ) : null}
                             {client.needsReply > 0 ? (
                               <span className="rounded-full bg-[#a87432] px-1.5 text-[10px] font-semibold text-[#1c1915]">{client.needsReply}</span>
                             ) : null}
@@ -142,6 +147,7 @@ export function Shell({
                             {am || "Unassigned"}
                             {client.preferredChannel ? ` · ${client.preferredChannel}` : ""}
                             {client.status !== "active" ? ` · ${client.status}` : ""}
+                            {client.hasMessages ? "" : " · No messages yet"}
                           </span>
                         </span>
                       </Link>

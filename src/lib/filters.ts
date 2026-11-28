@@ -8,6 +8,8 @@ export type SidebarClient = {
   channelNames: string[];
   needsReply: number;
   unread: boolean;
+  unreadCount: number;
+  hasMessages: boolean;
 };
 
 export type ClientFilters = {

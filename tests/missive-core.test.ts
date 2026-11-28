@@ -90,6 +90,9 @@ describe("conversation pagination", () => {
       async post() {
         throw new Error("drafts are not listed");
       },
+      async patch() {
+        return {};
+      },
     };
     const conversations = await listConversationsSince(http, {
       mailbox: { team_all: "team-1" },

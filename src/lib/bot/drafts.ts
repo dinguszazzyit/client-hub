@@ -1,0 +1,92 @@
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { OUTBOUND_CHANNELS, type OutboundChannel } from "@/lib/outbound/policy";
+
+export const DRAFTING_STALE_MS = 15 * 60 * 1000;
+
+export function isStaleDrafting(status: string | null | undefined, startedAt: Date | null | undefined, now = new Date()) {
+  if (status !== "drafting" || !startedAt) return false;
+  return now.getTime() - startedAt.getTime() >= DRAFTING_STALE_MS;
+}
+
+export async function clearStaleDrafting(now = new Date()) {
+  const cutoff = new Date(now.getTime() - DRAFTING_STALE_MS);
+  await prisma.thread.updateMany({
+    where: { draftStatus: "drafting", draftingStartedAt: { lt: cutoff } },
+    data: { draftStatus: null, draftingStartedAt: null },
+  });
+}
+
+export async function resolveBotThread(input: { thread_id?: string; missive_conversation_id?: string }) {
+  if (input.thread_id) return prisma.thread.findUnique({ where: { id: input.thread_id } });
+  if (input.missive_conversation_id) {
+    return prisma.thread.findUnique({
+      where: { platform_externalId: { platform: "missive", externalId: input.missive_conversation_id } },
+    });
+  }
+  return null;
+}
+
+export async function startBotDraft(input: { thread_id?: string; missive_conversation_id?: string }, now = new Date()) {
+  await clearStaleDrafting(now);
+  const thread = await resolveBotThread(input);
+  if (!thread) return { ok: false as const, status: 404, error: "Thread not found" };
+  if (thread.draftStatus === "drafting" && !isStaleDrafting(thread.draftStatus, thread.draftingStartedAt, now)) {
+    return { ok: true as const, status: 200, threadId: thread.id, already: true };
+  }
+  await prisma.thread.update({
+    where: { id: thread.id },
+    data: { draftStatus: "drafting", draftingStartedAt: now },
+  });
+  return { ok: true as const, status: 200, threadId: thread.id, already: false };
+}
+
+export async function failBotDraft(input: { thread_id?: string; missive_conversation_id?: string }) {
+  const thread = await resolveBotThread(input);
+  if (!thread) return { ok: false as const, status: 404, error: "Thread not found" };
+  await prisma.thread.update({
+    where: { id: thread.id },
+    data: { draftStatus: thread.draftStatus === "ready" ? "ready" : null, draftingStartedAt: null },
+  });
+  return { ok: true as const, status: 200, threadId: thread.id };
+}
+
+export async function saveBotDraft(input: {
+  thread_id?: string;
+  missive_conversation_id?: string;
+  channel: OutboundChannel;
+  from_address: string;
+  to: string;
+  cc?: string[];
+  subject?: string;
+  body: string;
+  notes_for_am?: string;
+  sources?: { title?: string; url?: string }[];
+}) {
+  if (!OUTBOUND_CHANNELS.includes(input.channel)) {
+    return { ok: false as const, status: 400, error: "Unknown channel" };
+  }
+  const thread = await resolveBotThread(input);
+  if (!thread?.clientId) return { ok: false as const, status: 404, error: "Thread not found" };
+  const row = await prisma.outboundMessage.create({
+    data: {
+      threadId: thread.id,
+      clientId: thread.clientId,
+      channel: input.channel,
+      fromAddress: input.from_address,
+      toAddress: input.to,
+      cc: input.cc ?? [],
+      subject: input.subject,
+      body: input.body,
+      status: "draft",
+      source: "bot",
+      notesForAm: input.notes_for_am,
+      sources: (input.sources ?? []) as Prisma.InputJsonValue,
+    },
+  });
+  await prisma.thread.update({
+    where: { id: thread.id },
+    data: { draftStatus: "ready", draftingStartedAt: null },
+  });
+  return { ok: true as const, status: 201, id: row.id, threadId: thread.id };
+}
