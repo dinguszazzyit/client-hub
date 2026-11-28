@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: clienthub
+      POSTGRES_PASSWORD: clienthub
+      POSTGRES_DB: clienthub
+    ports:
+      - "5432:5432"
+    volumes:
+      - clienthub_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clienthub -d clienthub"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  clienthub_pg:

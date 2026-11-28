@@ -1,0 +1,203 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Client {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  status           String   @default("active")
+  squad            String   @default("Unassigned")
+  preferredChannel String?  @map("preferred_channel")
+  missiveLabelName String?  @map("missive_label_name")
+  missiveLabelId   String?  @map("missive_label_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  domains  ClientDomain[]
+  ams      ClientAm[]
+  channels Channel[]
+  threads  Thread[]
+  messages Message[]
+  drafts   Draft[]
+  reads    ReadState[]
+
+  @@index([squad])
+  @@map("clients")
+}
+
+model ClientDomain {
+  id        String   @id @default(cuid())
+  clientId  String   @map("client_id")
+  domain    String
+  createdAt DateTime @default(now()) @map("created_at")
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, domain])
+  @@index([domain])
+  @@map("client_domains")
+}
+
+model Am {
+  id            String   @id @default(cuid())
+  name          String
+  email         String   @unique
+  missiveUserId String?  @map("missive_user_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  clients ClientAm[]
+  threads Thread[]
+
+  @@map("ams")
+}
+
+model ClientAm {
+  clientId  String   @map("client_id")
+  amId      String   @map("am_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  am        Am       @relation(fields: [amId], references: [id], onDelete: Cascade)
+
+  @@id([clientId, amId])
+  @@index([amId])
+  @@map("client_ams")
+}
+
+model Channel {
+  id         String   @id @default(cuid())
+  clientId   String?  @map("client_id")
+  platform   String
+  externalId String   @map("external_id")
+  name       String?
+  preferred  Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+  client     Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, externalId])
+  @@index([clientId])
+  @@map("channels")
+}
+
+model Thread {
+  id             String    @id @default(cuid())
+  platform       String
+  externalId     String    @map("external_id")
+  clientId       String?   @map("client_id")
+  subject        String?
+  status         String    @default("open")
+  needsReply     Boolean   @default(false) @map("needs_reply")
+  lastInboundAt  DateTime? @map("last_inbound_at")
+  lastOutboundAt DateTime? @map("last_outbound_at")
+  lastActivityAt DateTime? @map("last_activity_at")
+  assigneeAmId   String?   @map("assignee_am_id")
+  sourceUrl      String?   @map("source_url")
+  sample         Boolean   @default(false)
+  raw            Json?
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  client   Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  assignee Am?       @relation(fields: [assigneeAmId], references: [id], onDelete: SetNull)
+  messages Message[]
+  drafts   Draft[]
+
+  @@unique([platform, externalId])
+  @@index([clientId, lastActivityAt])
+  @@index([needsReply, lastInboundAt])
+  @@map("threads")
+}
+
+model Message {
+  id            String   @id @default(cuid())
+  platform      String
+  externalId    String   @map("external_id")
+  threadId      String   @map("thread_id")
+  clientId      String?  @map("client_id")
+  direction     String
+  senderName    String?  @map("sender_name")
+  senderAddress String?  @map("sender_address")
+  recipients    Json
+  subject       String?
+  bodyText      String?  @map("body_text") @db.Text
+  bodyHtml      String?  @map("body_html") @db.Text
+  sentAt        DateTime @map("sent_at")
+  sourceUrl     String?  @map("source_url")
+  sample        Boolean  @default(false)
+  raw           Json?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  thread Thread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@unique([platform, externalId])
+  @@index([clientId, sentAt])
+  @@index([threadId, sentAt])
+  @@index([sentAt])
+  @@map("messages")
+}
+
+model Draft {
+  id             String   @id @default(cuid())
+  platform       String
+  externalId     String?  @map("external_id")
+  threadId       String?  @map("thread_id")
+  clientId       String?  @map("client_id")
+  createdByEmail String   @map("created_by_email")
+  subject        String?
+  bodyText       String?  @map("body_text") @db.Text
+  bodyHtml       String?  @map("body_html") @db.Text
+  recipients     Json
+  status         String   @default("created")
+  sourceUrl      String?  @map("source_url")
+  error          String?  @db.Text
+  raw            Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  thread Thread? @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  client Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, createdAt])
+  @@map("drafts")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  action     String
+  actorEmail String   @map("actor_email")
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([action])
+  @@map("audit_log")
+}
+
+model ReadState {
+  id         String   @id @default(cuid())
+  userEmail  String   @map("user_email")
+  clientId   String   @map("client_id")
+  lastReadAt DateTime @map("last_read_at")
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([userEmail, clientId])
+  @@map("read_states")
+}
+
+model SyncState {
+  id        String    @id
+  cursor    DateTime?
+  lockedAt  DateTime? @map("locked_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  metadata  Json?
+
+  @@map("sync_state")
+}
