@@ -1,3 +1,4 @@
+import { isBlockedClientDomain } from "@/lib/constants";
 import { normalizePhone } from "@/lib/quo/phone";
 
 export type QuoContactInfo = {
@@ -54,7 +55,7 @@ export function matchQuoParticipant(
   const domainIds = new Set<string>();
   for (const email of emails) {
     const domain = email.split("@")[1];
-    if (!domain) continue;
+    if (!domain || isBlockedClientDomain(domain)) continue;
     for (const clientId of index.clientIdsByDomain.get(domain) ?? []) domainIds.add(clientId);
   }
   if (domainIds.size === 1) {
