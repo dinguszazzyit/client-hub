@@ -22,8 +22,11 @@ type BotDraft = {
   body: string;
   subject: string | null;
   fromAddress: string;
+  toAddress: string;
+  cc: unknown;
   notesForAm: string | null;
   sources: { title?: string; url?: string }[];
+  source: string;
 };
 
 export function ClientWorkspace({

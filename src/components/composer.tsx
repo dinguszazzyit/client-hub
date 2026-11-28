@@ -2,6 +2,7 @@
 
 import { platformLabel } from "@/lib/constants";
 import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
+import { splitAddresses, unescapeNewlines } from "@/lib/outbound/addresses";
 import { channelForPlatform } from "@/lib/outbound/policy";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -22,8 +23,11 @@ type BotDraft = {
   body: string;
   subject: string | null;
   fromAddress: string;
+  toAddress: string;
+  cc: unknown;
   notesForAm: string | null;
   sources: { title?: string; url?: string }[];
+  source: string;
 };
 
 export function Composer({
@@ -46,11 +50,14 @@ export function Composer({
   const router = useRouter();
   const missive = threads.filter((thread) => channelForPlatform(thread.platform));
   const starting = missive.find((thread) => thread.id === selectedThreadId)?.id ?? missive[0]?.id ?? "";
+  const initial = fieldsFor(botDrafts, starting, missive.find((thread) => thread.id === starting) ?? missive[0], fallbackAddress);
   const [threadId, setThreadId] = useState(starting);
-  const [fromAddress, setFromAddress] = useState(defaultFrom(missive.find((thread) => thread.id === starting) ?? missive[0], fallbackAddress));
+  const [fromAddress, setFromAddress] = useState(initial.from);
+  const [to, setTo] = useState(initial.to);
+  const [cc, setCc] = useState(initial.cc);
   const [confirming, setConfirming] = useState(false);
-  const [body, setBody] = useState("");
-  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState(initial.body);
+  const [subject, setSubject] = useState(initial.subject);
   const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [link, setLink] = useState<string | null>(null);
@@ -61,17 +68,19 @@ export function Composer({
     selected.draftingStartedAt &&
     Date.now() - new Date(selected.draftingStartedAt).getTime() < 15 * 60 * 1000;
   const channel = selected ? channelForPlatform(selected.platform) : null;
-  const fromOptions = optionsFor(selected, aliases, fallbackAddress);
+  const fromOptions = optionsFor(selected, aliases, fallbackAddress, botDraft?.fromAddress);
   const blocked = (channel === "missive_email" && !fromAddress) || (channel === "quo_sms" && !selected?.quoPhoneNumberId);
 
   function chooseThread(id: string) {
     const thread = missive.find((item) => item.id === id) ?? null;
     if (!thread) return;
+    const next = fieldsFor(botDrafts, id, thread, fallbackAddress);
     setThreadId(id);
-    setFromAddress(defaultFrom(thread, fallbackAddress));
-    const draft = botDrafts.find((item) => item.threadId === id);
-    setBody(draft?.body ?? "");
-    setSubject(draft?.subject ?? "");
+    setFromAddress(next.from);
+    setTo(next.to);
+    setCc(next.cc);
+    setBody(next.body);
+    setSubject(next.subject);
     setState("idle");
     setMessage("");
     setConfirming(false);
@@ -112,6 +121,8 @@ export function Composer({
         body,
         action,
         ...(fromAddress ? { fromAddress } : {}),
+        to,
+        cc,
         ...(botDraft ? { outboundId: botDraft.id } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
       }),
@@ -183,6 +194,24 @@ export function Composer({
           </select>
         </label>
         <label className="block text-xs font-medium text-[#6f675e]">
+          To
+          <input
+            value={to}
+            onChange={(event) => setTo(event.target.value)}
+            placeholder="client@example.com, other@example.com"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brass"
+          />
+        </label>
+        <label className="block text-xs font-medium text-[#6f675e]">
+          Cc
+          <input
+            value={cc}
+            onChange={(event) => setCc(event.target.value)}
+            placeholder="Optional, separated by commas"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brass"
+          />
+        </label>
+        <label className="block text-xs font-medium text-[#6f675e]">
           Subject
           <input
             value={subject}
@@ -202,7 +231,9 @@ export function Composer({
             className="mt-1 w-full resize-y rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brass"
           />
         </label>
-        {botDraft?.notesForAm ? <p className="rounded-xl bg-[#f8efdc] px-3 py-2 text-sm text-[#6a4b16]">Note for you: {botDraft.notesForAm}</p> : null}
+        {botDraft?.notesForAm ? (
+          <p className="whitespace-pre-wrap rounded-xl bg-[#f8efdc] px-3 py-2 text-sm text-[#6a4b16]">Note for you: {unescapeNewlines(botDraft.notesForAm)}</p>
+        ) : null}
         {botDraft && botDraft.sources.length > 0 ? (
           <ul className="text-xs text-[#6f675e]">
             {botDraft.sources.map((source) => (
@@ -285,9 +316,21 @@ function defaultFrom(thread: ThreadOption | null | undefined, fallbackAddress: s
   return thread?.replyFromAddress || fallbackAddress || "";
 }
 
-function optionsFor(thread: ThreadOption | null, aliases: string[], fallbackAddress: string | null) {
+function fieldsFor(drafts: BotDraft[], threadId: string, thread: ThreadOption | null | undefined, fallbackAddress: string | null) {
+  const draft = drafts.find((item) => item.threadId === threadId);
+  return {
+    body: unescapeNewlines(draft?.body ?? ""),
+    subject: draft?.subject ?? "",
+    from: draft?.fromAddress || defaultFrom(thread, fallbackAddress),
+    to: splitAddresses(draft?.toAddress).join(", "),
+    cc: splitAddresses(draft?.cc).join(", "),
+  };
+}
+
+function optionsFor(thread: ThreadOption | null, aliases: string[], fallbackAddress: string | null, draftFrom?: string) {
   const options = new Set(aliases);
   if (thread?.replyFromAddress) options.add(thread.replyFromAddress);
+  if (draftFrom) options.add(draftFrom);
   if (!thread?.replyFromAddress && fallbackAddress) options.add(fallbackAddress);
   return [...options].sort();
 }

@@ -11,6 +11,8 @@ const schema = z
     body: z.string().trim().min(1).max(20_000),
     subject: z.string().trim().max(500).optional(),
     fromAddress: z.string().trim().max(320).optional(),
+    to: z.string().trim().max(2000).optional(),
+    cc: z.string().trim().max(2000).optional(),
     action: z.enum(["draft", "approve", "discard"]),
     outboundId: z.string().optional(),
   })

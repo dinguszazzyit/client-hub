@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import type { Viewer } from "@/lib/access";
 import { canApproveClient, isAgencyEmail } from "@/lib/access";
 import { draftRecipients } from "@/lib/missive/draft";
+import { joinAddresses, splitAddresses } from "@/lib/outbound/addresses";
 import { channelForPlatform, isDzEmail } from "@/lib/outbound/policy";
 
 export async function queueOutbound(input: {
@@ -11,6 +12,8 @@ export async function queueOutbound(input: {
   body: string;
   subject?: string;
   fromAddress?: string;
+  to?: string;
+  cc?: string;
   outboundId?: string;
   action: "draft" | "approve";
 }) {
@@ -40,6 +43,10 @@ export async function queueOutbound(input: {
   if (!prepared.ok) return prepared;
 
   const approved = input.action === "approve";
+  const toAddress = input.to !== undefined
+    ? joinAddresses(splitAddresses(input.to)) || prepared.toAddress
+    : prepared.toAddress;
+  const cc = input.cc !== undefined ? splitAddresses(input.cc) : undefined;
   if (input.outboundId) {
     const existing = await prisma.outboundMessage.findFirst({
       where: { id: input.outboundId, clientId: input.clientId, threadId: thread.id, status: "draft" },
@@ -50,6 +57,9 @@ export async function queueOutbound(input: {
       data: {
         body: input.body,
         subject: input.subject?.trim() || existing.subject,
+        fromAddress: input.fromAddress?.trim() || existing.fromAddress,
+        toAddress,
+        ...(cc !== undefined ? { cc } : {}),
         status: approved ? "approved" : "draft",
         approvedByEmail: approved ? input.viewer.email : null,
         approvedAt: approved ? new Date() : null,
@@ -66,7 +76,8 @@ export async function queueOutbound(input: {
       clientId: input.clientId,
       channel,
       fromAddress: prepared.fromAddress,
-      toAddress: prepared.toAddress,
+      toAddress,
+      cc: cc ?? [],
       subject: input.subject?.trim() || thread.subject,
       body: input.body,
       status: approved ? "approved" : "draft",

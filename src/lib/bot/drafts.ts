@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { OUTBOUND_CHANNELS, type OutboundChannel } from "@/lib/outbound/policy";
+import { joinAddresses, splitAddresses } from "@/lib/outbound/addresses";
 
 export const DRAFTING_STALE_MS = 15 * 60 * 1000;
 
@@ -56,8 +57,8 @@ export async function saveBotDraft(input: {
   missive_conversation_id?: string;
   channel: OutboundChannel;
   from_address: string;
-  to: string;
-  cc?: string[];
+  to: string | string[];
+  cc?: string | string[];
   subject?: string;
   body: string;
   notes_for_am?: string;
@@ -68,25 +69,30 @@ export async function saveBotDraft(input: {
   }
   const thread = await resolveBotThread(input);
   if (!thread?.clientId) return { ok: false as const, status: 404, error: "Thread not found" };
-  const row = await prisma.outboundMessage.create({
-    data: {
-      threadId: thread.id,
-      clientId: thread.clientId,
-      channel: input.channel,
-      fromAddress: input.from_address,
-      toAddress: input.to,
-      cc: input.cc ?? [],
-      subject: input.subject,
-      body: input.body,
-      status: "draft",
-      source: "bot",
-      notesForAm: input.notes_for_am,
-      sources: (input.sources ?? []) as Prisma.InputJsonValue,
-    },
+  const toAddress = joinAddresses(splitAddresses(input.to));
+  const cc = splitAddresses(input.cc);
+  const existing = await prisma.outboundMessage.findFirst({
+    where: { threadId: thread.id, source: "bot", status: "draft" },
+    orderBy: { createdAt: "desc" },
   });
+  const data = {
+    channel: input.channel,
+    fromAddress: input.from_address,
+    toAddress,
+    cc,
+    subject: input.subject,
+    body: input.body,
+    status: "draft" as const,
+    source: "bot" as const,
+    notesForAm: input.notes_for_am,
+    sources: (input.sources ?? []) as Prisma.InputJsonValue,
+  };
+  const row = existing
+    ? await prisma.outboundMessage.update({ where: { id: existing.id }, data })
+    : await prisma.outboundMessage.create({ data: { ...data, threadId: thread.id, clientId: thread.clientId } });
   await prisma.thread.update({
     where: { id: thread.id },
     data: { draftStatus: "ready", draftingStartedAt: null },
   });
-  return { ok: true as const, status: 201, id: row.id, threadId: thread.id };
+  return { ok: true as const, status: existing ? 200 : 201, id: row.id, threadId: thread.id };
 }

@@ -4,6 +4,7 @@ import { createMissiveClient } from "@/lib/missive/client";
 import { plainTextToHtml, replySubject } from "@/lib/text";
 import { replyFromName } from "@/lib/missive/reply-from";
 import { NOT_CONNECTED, assertMissiveSendFrom } from "@/lib/outbound/policy";
+import { splitAddresses } from "@/lib/outbound/addresses";
 import { writeBackSentReply } from "@/lib/missive/writeback";
 import { sendQuoMessage } from "@/lib/quo/client";
 
@@ -17,6 +18,7 @@ export type OutboundSender = (row: {
   channel: string;
   fromAddress: string;
   toAddress: string;
+  cc?: unknown;
   subject: string | null;
   body: string;
   thread: { externalId: string; subject: string | null; replyFromAddress: string | null; platform: string };
@@ -77,6 +79,7 @@ export async function sendApprovedOutbound(sender: OutboundSender = defaultSende
         channel: row.channel,
         fromAddress: row.fromAddress,
         toAddress: row.toAddress,
+        cc: row.cc,
         subject: row.subject,
         body: row.body,
         thread: row.thread,
@@ -92,6 +95,8 @@ export async function sendApprovedOutbound(sender: OutboundSender = defaultSende
           at: now,
         });
       }
+      const to = splitAddresses(row.toAddress);
+      const cc = splitAddresses(row.cc);
       await upsertNormalizedMessage({
         platform: platformForChannel(row.channel),
         externalId: result.externalId,
@@ -100,7 +105,7 @@ export async function sendApprovedOutbound(sender: OutboundSender = defaultSende
         subject: row.subject,
         bodyText: row.body,
         senderAddress: row.fromAddress,
-        recipients: [{ address: row.toAddress }],
+        recipients: [...to.map((address) => ({ address, field: "to" as const })), ...cc.map((address) => ({ address, field: "cc" as const }))],
         clientId: row.clientId,
         thread: {
           externalId: row.thread.externalId,
@@ -138,6 +143,7 @@ async function defaultSender(row: {
   channel: string;
   fromAddress: string;
   toAddress: string;
+  cc?: unknown;
   subject: string | null;
   body: string;
   thread: { externalId: string; subject: string | null; replyFromAddress: string | null };
@@ -145,12 +151,15 @@ async function defaultSender(row: {
   if (row.channel === "missive_email") {
     const from = assertMissiveSendFrom({ fromAddress: row.fromAddress, replyFromAddress: row.thread.replyFromAddress });
     const client = createMissiveClient();
+    const to = splitAddresses(row.toAddress);
+    const cc = splitAddresses(row.cc);
     const payload = {
       drafts: {
         subject: row.subject?.trim() || replySubject(row.thread.subject),
         body: plainTextToHtml(row.body),
         from_field: { address: from, name: replyFromName(from, { fallbackAddress: from, fallbackName: "Dingus & Zazzy" }) },
-        to_fields: [{ address: row.toAddress }],
+        to_fields: to.map((address) => ({ address })),
+        ...(cc.length ? { cc_fields: cc.map((address) => ({ address })) } : {}),
         conversation: row.thread.externalId,
         send: true,
         quote_previous_message: false,

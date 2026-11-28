@@ -1,6 +1,7 @@
 import { ClientWorkspace } from "@/components/client-workspace";
 import { HubFrame } from "@/components/hub-frame";
 import { formatPair } from "@/lib/format";
+import { splitAddresses } from "@/lib/outbound/addresses";
 import { scopeFromViewer } from "@/lib/access";
 import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
@@ -68,14 +69,17 @@ export default async function ClientPage({ params }: Params) {
             draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
           }))}
           botDrafts={outbound
-            .filter((item) => item.source === "bot" && item.status === "draft")
+            .filter((item) => item.status === "draft")
             .map((item) => ({
               id: item.id,
               threadId: item.threadId,
               body: item.body,
               subject: item.subject,
               fromAddress: item.fromAddress,
+              toAddress: item.toAddress,
+              cc: splitAddresses(item.cc),
               notesForAm: item.notesForAm,
+              source: item.source,
               sources: Array.isArray(item.sources) ? (item.sources as { title?: string; url?: string }[]) : [],
             }))}
           messages={messages}
