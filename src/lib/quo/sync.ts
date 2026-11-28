@@ -15,6 +15,7 @@ import {
   searchQuoContactByPhone,
   quoConfigured,
 } from "@/lib/quo/client";
+import { isBlockedClientDomain } from "@/lib/constants";
 import { matchQuoParticipants, normalizeClientName, type QuoContactInfo, type QuoMatch, type QuoMatchIndex } from "@/lib/quo/match";
 import { normalizePhone } from "@/lib/quo/phone";
 import { QUO_CRON_BUDGET_MS } from "@/lib/cron-budget";
@@ -473,7 +474,7 @@ async function loadMatchIndex(): Promise<QuoMatchIndex> {
   const clientIdsByDomain = new Map<string, string[]>();
   const addDomain = (domain: string, clientId: string) => {
     const key = domain.trim().toLowerCase().replace(/^@/, "");
-    if (!key) return;
+    if (!key || isBlockedClientDomain(key)) return;
     const list = clientIdsByDomain.get(key) ?? [];
     if (!list.includes(clientId)) list.push(clientId);
     clientIdsByDomain.set(key, list);

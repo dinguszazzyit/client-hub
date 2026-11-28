@@ -13,6 +13,8 @@ describe("conversation classification", () => {
     ).toBe("client");
     expect(classifyThread({ clientId: "abc", emails: ["news@mailchimp.com"] }).reason).toMatch(/belongs to a client/);
     expect(classifyThread({ emails: ["ada@gmail.com"], contactEmails: ["ada@gmail.com"] }).reason).toMatch(/known contact/);
+    expect(classifyThread({ emails: ["stranger@gmail.com"], clientDomains: ["gmail.com", "icloud.com"] }).classification).toBe("not_client");
+    expect(classifyThread({ emails: ["stranger@gmail.com"], clientDomains: ["gmail.com"] }).reason).not.toMatch(/^domain /);
     const bulk = classifyThread({
       emails: ["news@mailchimp.com"],
       subject: "Weekly digest",

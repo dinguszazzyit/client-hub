@@ -1,3 +1,4 @@
+import { isBlockedClientDomain } from "@/lib/constants";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normalizePhone } from "@/lib/quo/phone";
@@ -69,7 +70,14 @@ export async function markThreadAsClient(input: { threadId: string; clientId: st
   if (input.addDomain && thread.platform !== "quo") {
     const sender = thread.messages.find((message) => message.direction === "inbound" && message.senderAddress)?.senderAddress;
     const domain = sender?.split("@")[1]?.toLowerCase();
-    if (domain) {
+    if (sender && domain && isBlockedClientDomain(domain)) {
+      const email = sender.trim().toLowerCase();
+      await prisma.clientContact.upsert({
+        where: { email },
+        create: { clientId: input.clientId, email },
+        update: { clientId: input.clientId },
+      });
+    } else if (domain && !isBlockedClientDomain(domain)) {
       await prisma.clientDomain.upsert({
         where: { clientId_domain: { clientId: input.clientId, domain } },
         create: { clientId: input.clientId, domain },

@@ -4,14 +4,14 @@ import { slugify } from "@/lib/text";
 
 export async function seedFromCsv(csv: string) {
   const rows = parseLookupCsv(csv);
-  const summary = { clients: 0, domains: 0, ams: 0, links: 0, channels: 0 };
+  const summary = { clients: 0, domains: 0, ams: 0, links: 0, channels: 0, contacts: 0 };
   for (const row of rows) {
     await seedRow(row, summary);
   }
   return { ...summary, rows: rows.length };
 }
 
-async function seedRow(row: LookupRow, summary: { clients: number; domains: number; ams: number; links: number; channels: number }) {
+async function seedRow(row: LookupRow, summary: { clients: number; domains: number; ams: number; links: number; channels: number; contacts: number }) {
   const client = await prisma.client.upsert({
     where: { name: row.name },
     create: {
@@ -44,6 +44,15 @@ async function seedRow(row: LookupRow, summary: { clients: number; domains: numb
       });
       summary.domains += 1;
     }
+  }
+
+  for (const email of row.contacts) {
+    await prisma.clientContact.upsert({
+      where: { email },
+      create: { clientId: client.id, email },
+      update: { clientId: client.id },
+    });
+    summary.contacts += 1;
   }
 
   const amIds: string[] = [];

@@ -1,4 +1,5 @@
 import { parse } from "csv-parse/sync";
+import { isBlockedClientDomain } from "@/lib/constants";
 import { slugify } from "@/lib/text";
 
 export type LookupPerson = { name: string; email?: string };
@@ -8,6 +9,7 @@ export type LookupRow = {
   status: string;
   squad: string;
   domains: string[];
+  contacts: string[];
   preferredChannel: string | null;
   preferredChannels: string[];
   missiveLabelName: string | null;
@@ -109,15 +111,15 @@ export function parseLookupCsv(csv: string): LookupRow[] {
       const name = (record.client || "").trim();
       const preferredRaw = (record.preferred_channel || "").trim();
       const label = (record.missive_label || "").trim();
-      const domains = (record.domains || "")
-        .split(";")
-        .map((domain) => domain.trim().toLowerCase().replace(/^@/, ""))
-        .filter(Boolean);
+      const { domains, contacts } = splitRosterAddresses(
+        `${record.domains || ""};${record.contact_emails || ""};${record.contacts || ""}`,
+      );
       return {
         name,
         status: (record.status || "active").trim() || "active",
         squad: (record.squad || "").trim() || "Unassigned",
-        domains: [...new Set(domains)],
+        domains,
+        contacts,
         preferredChannel: preferredRaw && preferredRaw !== "-" ? preferredRaw : null,
         preferredChannels: parsePreferredChannels(preferredRaw),
         missiveLabelName: label || null,
@@ -125,4 +127,23 @@ export function parseLookupCsv(csv: string): LookupRow[] {
       };
     })
     .filter((row) => row.name);
+}
+
+export function splitRosterAddresses(value: string) {
+  const domains: string[] = [];
+  const contacts: string[] = [];
+  for (const part of value.split(";")) {
+    const token = part.trim().toLowerCase().replace(/^@/, "");
+    if (!token) continue;
+    if (token.includes("@")) {
+      const email = token.replace(/^mailto:/, "");
+      if (!email.includes("@")) continue;
+      contacts.push(email);
+      const host = email.split("@")[1] || "";
+      if (host && !isBlockedClientDomain(host)) domains.push(host);
+      continue;
+    }
+    if (!isBlockedClientDomain(token)) domains.push(token);
+  }
+  return { domains: [...new Set(domains)], contacts: [...new Set(contacts)] };
 }
