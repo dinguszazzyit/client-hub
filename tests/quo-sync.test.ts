@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
+import { MISSIVE_CRON_BUDGET_MS, QUO_CRON_BUDGET_MS, remainingSlice } from "../src/lib/cron-budget";
 import { markThreadAsClient, quoParticipantPhones } from "../src/lib/quo/assign";
-import { quoFetch } from "../src/lib/quo/client";
+import { searchQuoContactByPhone } from "../src/lib/quo/client";
 import { matchQuoParticipant, matchQuoParticipants, type QuoMatchIndex } from "../src/lib/quo/match";
 import { QuoRateLimiter } from "../src/lib/quo/rate-limit";
 import { syncQuo } from "../src/lib/quo/sync";
@@ -39,6 +40,7 @@ describe("Quo matching and rate limit", () => {
     let calls = 0;
     const limiter = new QuoRateLimiter(0, async () => undefined, () => 0);
     try {
+      const { quoFetch } = await import("../src/lib/quo/client");
       const body = await quoFetch<{ data: { id: string }[] }>(
         "/v1/phone-numbers",
         undefined,
@@ -82,6 +84,41 @@ describe("Quo matching and rate limit", () => {
         index({ clientIdsByDomain: new Map([["one.test", ["c1"]], ["two.test", ["c2"]]]) }),
       ).reason,
     ).toBe("unmatched");
+  });
+
+  it("looks up one phone and stops when search is not on this API", async () => {
+    const previous = process.env.QUO_API_KEY;
+    process.env.QUO_API_KEY = "test-key";
+    const calls: string[] = [];
+    const limiter = fastLimiter();
+    const fetchImpl = (async (url: RequestInfo | URL) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+      calls.push(path);
+      if (path.startsWith("/v1/contacts/search")) return json({ message: "missing" }, 404);
+      if (path.startsWith("/contacts/search")) {
+        return json({ data: [{ company: "Acme Dental", emails: ["pat@acme.test"] }] });
+      }
+      return json({ message: "missing" }, 404);
+    }) as typeof fetch;
+    try {
+      const found = await searchQuoContactByPhone("+15553330000", fetchImpl, limiter, "unknown");
+      expect(found.mode).toBe("versioned");
+      expect(found.contact).toMatchObject({ company: "Acme Dental", emails: ["pat@acme.test"] });
+      const missing = await searchQuoContactByPhone("+15550000000", fetchImpl, limiter, "off");
+      expect(missing.mode).toBe("unsupported");
+      expect(calls.filter((call) => call.startsWith("/v1/contacts?") || call === "/v1/contacts")).toEqual([]);
+    } finally {
+      if (previous === undefined) delete process.env.QUO_API_KEY;
+      else process.env.QUO_API_KEY = previous;
+    }
+  });
+
+  it("keeps Quo and Missive inside a 240s cron", () => {
+    expect(QUO_CRON_BUDGET_MS + MISSIVE_CRON_BUDGET_MS).toBeLessThanOrEqual(240_000);
+    expect(remainingSlice(0, QUO_CRON_BUDGET_MS)).toBe(100_000);
+    expect(remainingSlice(100_000, MISSIVE_CRON_BUDGET_MS)).toBe(120_000);
+    expect(remainingSlice(200_000, MISSIVE_CRON_BUDGET_MS)).toBe(40_000);
+    expect(remainingSlice(240_000, MISSIVE_CRON_BUDGET_MS)).toBe(0);
   });
 });
 
@@ -144,6 +181,8 @@ describe("Quo sync", () => {
     expect(calls.some((call) => call.startsWith("/v1/conversations?") && call.includes("phoneNumbers=PN1"))).toBe(true);
     expect(calls.some((call) => call.startsWith("/v1/messages?") && call.includes("participants="))).toBe(true);
     expect(calls.some((call) => call.startsWith("/v1/calls?") && call.includes("participants="))).toBe(true);
+    expect(calls.some((call) => call.startsWith("/v1/contacts?"))).toBe(false);
+    expect(calls.filter((call) => call.includes("/contacts/search"))).toHaveLength(1);
     const thread = await prisma.thread.findUnique({
       where: { platform_externalId: { platform: "quo", externalId: `${prefix}-unmatched` } },
     });
@@ -183,6 +222,8 @@ describe("Quo sync", () => {
       fetchImpl: fakeQuo({ calls, contacts, pages, participant: "+15552220002" }),
     });
     expect(first.matched).toBe(3);
+    expect(calls.filter((call) => call.includes("/contacts/search"))).toHaveLength(2);
+    expect(calls.some((call) => call.startsWith("/v1/contacts?"))).toBe(false);
     const stored = await prisma.thread.findMany({
       where: { externalId: { startsWith: prefix } },
       select: { externalId: true, clientId: true, classification: true, classificationReason: true },
@@ -202,6 +243,7 @@ describe("Quo sync", () => {
     });
     expect(second.conversations).toBe(0);
     expect(calls.some((call) => call.startsWith("/v1/messages?"))).toBe(false);
+    expect(calls.some((call) => call.includes("/contacts/search"))).toBe(false);
   });
 
   it("resumes the next conversation page after the time budget", async () => {
@@ -281,6 +323,78 @@ describe("Quo sync", () => {
     expect(updated?.classificationLocked).toBe(true);
     expect(updated?.clientId).toBe(client.id);
   });
+
+  it("clears a stored contact book and still imports conversations", async () => {
+    await prisma.syncState.update({
+      where: { id: "quo" },
+      data: {
+        metadata: {
+          contacts: [{ phone: "+15550000000", emails: ["a@b.test"], company: "Book" }],
+          contactPageToken: "page-49k",
+          phoneIndex: 0,
+        },
+      },
+    });
+    const calls: string[] = [];
+    const result = await syncQuo({
+      now,
+      budgetMs: 60_000,
+      clock: () => 0,
+      limiter: fastLimiter(),
+      fetchImpl: fakeQuo({
+        calls,
+        contacts: [],
+        pages: { start: { data: [conversation(`${prefix}-after-blob`, hoursAgo(1), ["+15557770009"])], nextPageToken: null } },
+        participant: "+15557770009",
+      }),
+    });
+    expect(result.conversations).toBe(1);
+    expect(calls.some((call) => call.startsWith("/v1/contacts?"))).toBe(false);
+    const state = await prisma.syncState.findUnique({ where: { id: "quo" } });
+    const metadata = state?.metadata;
+    expect(metadata && typeof metadata === "object" && !Array.isArray(metadata) && "contacts" in metadata).toBe(false);
+    expect(JSON.stringify(metadata).length).toBeLessThan(2_000);
+  });
+
+  it("releases the lock when Quo throws, and only steals a lock older than 6 minutes", async () => {
+    const calls: string[] = [];
+    await expect(
+      syncQuo({
+        now,
+        budgetMs: 60_000,
+        clock: () => 0,
+        limiter: fastLimiter(),
+        fetchImpl: (async () => {
+          throw new Error("quo down");
+        }) as typeof fetch,
+      }),
+    ).resolves.toMatchObject({ ok: false });
+    const unlocked = await prisma.syncState.findUnique({ where: { id: "quo" } });
+    expect(unlocked?.lockedAt).toBeNull();
+
+    await prisma.syncState.update({ where: { id: "quo" }, data: { lockedAt: now } });
+    const blocked = await syncQuo({
+      now,
+      budgetMs: 60_000,
+      clock: () => 0,
+      limiter: fastLimiter(),
+      fetchImpl: fakeQuo({ calls, contacts: [], pages: { start: { data: [], nextPageToken: null } }, participant: "+15550000000" }),
+    });
+    expect(blocked.skipped).toBe(true);
+    expect(calls).toEqual([]);
+    expect((await prisma.syncState.findUnique({ where: { id: "quo" } }))?.lockedAt?.toISOString()).toBe(now.toISOString());
+
+    await prisma.syncState.update({ where: { id: "quo" }, data: { lockedAt: new Date(now.getTime() - 7 * 60 * 1000) } });
+    const resumed = await syncQuo({
+      now,
+      budgetMs: 60_000,
+      clock: () => 0,
+      limiter: fastLimiter(),
+      fetchImpl: fakeQuo({ calls, contacts: [], pages: { start: { data: [], nextPageToken: null } }, participant: "+15550000000" }),
+    });
+    expect(resumed.skipped).toBe(false);
+    expect((await prisma.syncState.findUnique({ where: { id: "quo" } }))?.lockedAt).toBeNull();
+  });
 });
 
 function fastLimiter() {
@@ -295,6 +409,13 @@ function conversation(id: string, lastActivityAt: string, participants: string[]
   return { id, phoneNumberId: "PN1", participants, lastActivityAt, name: id };
 }
 
+function contactDigits(row: unknown) {
+  if (!row || typeof row !== "object") return "";
+  const fields = (row as { defaultFields?: { phoneNumbers?: { value?: string }[] } }).defaultFields;
+  const numbers = fields?.phoneNumbers ?? [];
+  return numbers.map((item) => String(item.value || "").replace(/\D/g, "")).join(",");
+}
+
 function fakeQuo(input: {
   calls: string[];
   contacts: unknown[];
@@ -307,7 +428,13 @@ function fakeQuo(input: {
     input.calls.push(path);
     input.onCall?.(path);
     if (path.startsWith("/v1/phone-numbers")) return json({ data: [{ id: "PN1", number: ourNumber }] });
-    if (path.startsWith("/v1/contacts")) return json({ data: input.contacts, nextPageToken: null });
+    if (path.startsWith("/v1/contacts/search") || path.startsWith("/contacts/search")) {
+      const phone = new URL(String(url)).searchParams.get("phoneNumber") || "";
+      const digits = phone.replace(/\D/g, "");
+      const match = input.contacts.find((row) => contactDigits(row).includes(digits));
+      return json({ data: match ? [match] : [], nextPageToken: null });
+    }
+    if (path.startsWith("/v1/contacts")) throw new Error(`listed the contact book: ${path}`);
     if (path.startsWith("/v1/conversations")) {
       const token = new URL(String(url)).searchParams.get("pageToken") ?? "start";
       return json(input.pages[token] ?? { data: [], nextPageToken: null });
