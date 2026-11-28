@@ -126,7 +126,7 @@ The body is validated with Zod (unknown keys are rejected). Posting the same `pl
 
 Every 5 minutes is enough for the incremental job.
 
-**Vercel.** `vercel.json` already schedules `GET /api/cron/sync` every 5 minutes. Set `CRON_SECRET` in the project. Vercel sends it as `Authorization: Bearer <CRON_SECRET>`.
+**Vercel.** The Hobby plan rejects cron schedules more frequent than once a day, so `vercel.json` runs `GET /api/cron/sync` daily at 13:00 UTC (`0 13 * * *`). The 5-minute incremental sync is Supabase `pg_cron`, which calls `/api/cron/sync` with `Authorization: Bearer $CRON_SECRET`. Set `CRON_SECRET` on the Vercel project too; Vercel sends that same bearer on the daily run.
 
 **Render or a VM.**
 
