@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 type ThreadOption = { id: string; subject: string; platform: string };
 
@@ -38,11 +38,29 @@ export type TaskCard = {
 
 const DRAFTING = new Set(["requested", "drafting"]);
 
-export function TaskPanel({ clientId, threads, requests }: { clientId: string; threads: ThreadOption[]; requests: TaskCard[] }) {
+export function TaskPanel({
+  clientId,
+  threads,
+  requests,
+  selectedThreadId,
+  onThreadChange,
+}: {
+  clientId: string;
+  threads: ThreadOption[];
+  requests: TaskCard[];
+  selectedThreadId?: string | null;
+  onThreadChange?: (threadId: string) => void;
+}) {
   const router = useRouter();
-  const [threadId, setThreadId] = useState(threads[0]?.id ?? "");
+  const [threadId, setThreadId] = useState(threads.find((thread) => thread.id === selectedThreadId)?.id ?? threads[0]?.id ?? "");
   const [message, setMessage] = useState("");
   const active = requests.find((request) => request.threadId === threadId && request.status !== "failed" && request.status !== "created");
+
+  useEffect(() => {
+    if (!selectedThreadId || selectedThreadId === threadId) return;
+    if (!threads.some((thread) => thread.id === selectedThreadId)) return;
+    setThreadId(selectedThreadId);
+  }, [selectedThreadId, threadId, threads]);
 
   async function createTask() {
     setMessage("");
@@ -63,7 +81,7 @@ export function TaskPanel({ clientId, threads, requests }: { clientId: string; t
   if (threads.length === 0) return null;
 
   return (
-    <section className="mt-6 rounded-2xl border border-line bg-card p-4 shadow-card">
+    <section className="rounded-2xl border border-line bg-card p-4 shadow-card">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-display text-2xl">Tasks</h2>
@@ -72,7 +90,10 @@ export function TaskPanel({ clientId, threads, requests }: { clientId: string; t
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={threadId}
-            onChange={(event) => setThreadId(event.target.value)}
+            onChange={(event) => {
+              setThreadId(event.target.value);
+              onThreadChange?.(event.target.value);
+            }}
             className="rounded-lg border border-line bg-white px-2 py-1.5 text-sm"
             aria-label="Thread for the new task"
           >

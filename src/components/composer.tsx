@@ -4,7 +4,7 @@ import { platformLabel } from "@/lib/constants";
 import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
 import { channelForPlatform } from "@/lib/outbound/policy";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type ThreadOption = {
   id: string;
@@ -32,17 +32,22 @@ export function Composer({
   aliases,
   fallbackAddress,
   botDrafts = [],
+  selectedThreadId,
+  onThreadChange,
 }: {
   clientId: string;
   threads: ThreadOption[];
   aliases: string[];
   fallbackAddress: string | null;
   botDrafts?: BotDraft[];
+  selectedThreadId?: string | null;
+  onThreadChange?: (threadId: string) => void;
 }) {
   const router = useRouter();
   const missive = threads.filter((thread) => channelForPlatform(thread.platform));
-  const [threadId, setThreadId] = useState(missive[0]?.id ?? "");
-  const [fromAddress, setFromAddress] = useState(defaultFrom(missive[0], fallbackAddress));
+  const starting = missive.find((thread) => thread.id === selectedThreadId)?.id ?? missive[0]?.id ?? "";
+  const [threadId, setThreadId] = useState(starting);
+  const [fromAddress, setFromAddress] = useState(defaultFrom(missive.find((thread) => thread.id === starting) ?? missive[0], fallbackAddress));
   const [confirming, setConfirming] = useState(false);
   const [body, setBody] = useState("");
   const [subject, setSubject] = useState("");
@@ -59,16 +64,9 @@ export function Composer({
   const fromOptions = optionsFor(selected, aliases, fallbackAddress);
   const blocked = (channel === "missive_email" && !fromAddress) || (channel === "quo_sms" && !selected?.quoPhoneNumberId);
 
-  if (missive.length === 0) {
-    return (
-      <section className="rounded-2xl border border-dashed border-line bg-card px-4 py-4 text-sm text-[#6f675e]">
-        No client channel thread yet. ClickUp is internal only and is never a place to message a client.
-      </section>
-    );
-  }
-
   function chooseThread(id: string) {
     const thread = missive.find((item) => item.id === id) ?? null;
+    if (!thread) return;
     setThreadId(id);
     setFromAddress(defaultFrom(thread, fallbackAddress));
     const draft = botDrafts.find((item) => item.threadId === id);
@@ -76,6 +74,23 @@ export function Composer({
     setSubject(draft?.subject ?? "");
     setState("idle");
     setMessage("");
+    setConfirming(false);
+    onThreadChange?.(id);
+  }
+
+  useEffect(() => {
+    if (!selectedThreadId || selectedThreadId === threadId) return;
+    chooseThread(selectedThreadId);
+    // Only the thread the account manager picked should refill the draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedThreadId]);
+
+  if (missive.length === 0) {
+    return (
+      <section className="rounded-2xl border border-dashed border-line bg-card px-4 py-4 text-sm text-[#6f675e]">
+        No client channel thread yet. ClickUp is internal only and is never a place to message a client.
+      </section>
+    );
   }
 
   async function submit(action: "draft" | "approve") {

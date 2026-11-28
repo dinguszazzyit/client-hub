@@ -1,3 +1,5 @@
+"use client";
+
 import { PlatformIcon } from "@/components/platform-icon";
 import { platformLabel } from "@/lib/constants";
 import { formatPair } from "@/lib/format";
@@ -9,7 +11,7 @@ type OutboundItem = {
   channel: string;
   body: string;
   subject: string | null;
-  createdAt: Date;
+  createdAt: Date | string;
   error: string | null;
   fromAddress: string;
   toAddress: string;
@@ -25,16 +27,26 @@ type TimelineMessage = {
   subject: string | null;
   bodyText: string | null;
   bodyHtml: string | null;
-  sentAt: Date;
+  sentAt: Date | string;
   sourceUrl: string | null;
   sample: boolean;
   thread: { id: string; subject: string | null; platform: string };
 };
 
-export function Timeline({ messages, outbound = [] }: { messages: TimelineMessage[]; outbound?: OutboundItem[] }) {
+export function Timeline({
+  messages,
+  outbound = [],
+  selectedThreadId,
+  onSelectThread,
+}: {
+  messages: TimelineMessage[];
+  outbound?: OutboundItem[];
+  selectedThreadId?: string | null;
+  onSelectThread?: (threadId: string) => void;
+}) {
   const entries = [
-    ...messages.map((message) => ({ kind: "message" as const, at: message.sentAt.getTime(), message })),
-    ...outbound.map((item) => ({ kind: "outbound" as const, at: item.createdAt.getTime(), item })),
+    ...messages.map((message) => ({ kind: "message" as const, at: asDate(message.sentAt).getTime(), message })),
+    ...outbound.map((item) => ({ kind: "outbound" as const, at: asDate(item.createdAt).getTime(), item })),
   ].sort((a, b) => b.at - a.at);
   if (entries.length === 0) {
     return (
@@ -54,7 +66,8 @@ export function Timeline({ messages, outbound = [] }: { messages: TimelineMessag
               <span className="absolute -left-[37px] top-3">
                 <PlatformIcon platform={item.thread.platform} />
               </span>
-              <article className="rounded-2xl border border-dashed border-[#ead7b0] bg-[#fbf8f3] px-4 py-3">
+              <article className={`rounded-2xl border border-dashed px-4 py-3 ${selectedThreadId === item.thread.id ? "border-brass bg-[#fbf8f3]" : "border-[#ead7b0] bg-[#fbf8f3]"}`}>
+                <button type="button" onClick={() => onSelectThread?.(item.thread.id)} className="w-full text-left">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="rounded-full bg-[#f8efdc] px-2 py-0.5 font-medium uppercase tracking-wide text-[#8a5a16]">{item.status}</span>
                   <span>{item.channel}</span>
@@ -63,22 +76,26 @@ export function Timeline({ messages, outbound = [] }: { messages: TimelineMessag
                 <h3 className="mt-2 text-sm font-medium">{item.thread.subject || item.subject || "Outbound"}</h3>
                 <p className="mt-1 line-clamp-3 text-sm text-[#3c372f]">{item.body}</p>
                 {item.error ? <p className="mt-1 text-xs text-clay">{item.error}</p> : null}
+                </button>
               </article>
             </li>
           );
         }
         const message = entry.message;
-        const when = formatPair(message.sentAt);
+        const sentAt = asDate(message.sentAt);
+        const when = formatPair(sentAt);
         const author = message.senderName || message.senderAddress || "Unknown";
         const thread = message.thread.subject || message.subject || "Untitled thread";
         const body = previewText(displayBody(message), 320);
         const inbound = message.direction === "inbound";
+        const selected = selectedThreadId === message.thread.id;
         return (
           <li key={message.id} id={`message-${message.id}`} className="relative">
             <span className="absolute -left-[37px] top-3">
               <PlatformIcon platform={message.platform} />
             </span>
-            <article className="rounded-2xl border border-line bg-card px-4 py-3 shadow-card">
+            <article className={`rounded-2xl border bg-card px-4 py-3 shadow-card ${selected ? "border-brass" : "border-line"}`}>
+              <button type="button" onClick={() => onSelectThread?.(message.thread.id)} className="w-full text-left">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className={`rounded-full px-2 py-0.5 font-medium ${inbound ? "bg-[#e5f2ef] text-moss" : "bg-[#f8efdc] text-[#8a5a16]"}`}>
                   {inbound ? "Inbound" : "Outbound"}
@@ -91,20 +108,25 @@ export function Timeline({ messages, outbound = [] }: { messages: TimelineMessag
               <h3 className="mt-2 text-sm font-medium text-ink">{thread}</h3>
               {body ? <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm leading-relaxed text-[#3c372f]">{body}</p> : null}
               <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#6f675e]">
-                <time dateTime={message.sentAt.toISOString()} title={when.absolute}>
+                <time dateTime={sentAt.toISOString()} title={when.absolute}>
                   {when.relative}
                   <span className="text-[#8a8175]"> · {when.absolute}</span>
                 </time>
-                {message.sourceUrl ? (
-                  <a href={message.sourceUrl} target="_blank" rel="noreferrer" className="font-medium text-moss underline-offset-2 hover:underline">
-                    {message.sample ? "Sample source" : `Open in ${platformLabel(message.platform)}`}
-                  </a>
-                ) : null}
               </div>
+              </button>
+              {message.sourceUrl ? (
+                <a href={message.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs font-medium text-moss underline-offset-2 hover:underline">
+                  {message.sample ? "Sample source" : `Open in ${platformLabel(message.platform)}`}
+                </a>
+              ) : null}
             </article>
           </li>
         );
       })}
     </ol>
   );
+}
+
+function asDate(value: Date | string) {
+  return value instanceof Date ? value : new Date(value);
 }
