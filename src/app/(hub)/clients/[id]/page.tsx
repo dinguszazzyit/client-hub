@@ -1,14 +1,14 @@
-import { Composer } from "@/components/composer";
+import { ClientWorkspace } from "@/components/client-workspace";
 import { HubFrame } from "@/components/hub-frame";
-import { TaskPanel, type TaskCard } from "@/components/task-panel";
-import { Timeline } from "@/components/timeline";
 import { formatPair } from "@/lib/format";
+import { splitAddresses } from "@/lib/outbound/addresses";
 import { scopeFromViewer } from "@/lib/access";
 import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
 import { clearStaleDrafting } from "@/lib/bot/drafts";
 import { clearStaleTaskDrafting } from "@/lib/tasks/requests";
 import { getClientPage, markThreadsRead } from "@/lib/queries";
+import type { TaskCard } from "@/components/task-panel";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
@@ -49,57 +49,52 @@ export default async function ClientPage({ params }: Params) {
         ) : null}
         {client.missiveLabelName ? <p className="mt-1 text-xs text-[#8a8175]">Missive label: {client.missiveLabelName}</p> : null}
 
-        <dl className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <Stat label="Assigned AMs" value={client.ams.map((link) => link.am.name).join(", ") || "Unassigned"} />
-          <Stat label="Preferred channel" value={client.preferredChannel || "Not set"} />
-          <Stat label="Last inbound" value={inbound.relative} detail={inbound.absolute} />
-          <Stat label="Last outbound" value={outboundWhen.relative} detail={outboundWhen.absolute} />
-          <Stat label="Open threads" value={String(openThreads)} />
-          <Stat label="Messages, 30 days" value={String(messages30)} />
-        </dl>
-
-        <div className="mt-8">
-          <h2 className="mb-3 font-display text-2xl">Timeline</h2>
-          {messages.length === 300 ? <p className="mb-3 text-xs text-[#6f675e]">Showing the latest 300 messages.</p> : null}
-          <Timeline messages={messages} outbound={outbound} />
-        </div>
-
-        <div className="mt-6">
-          <TaskPanel
-            clientId={client.id}
-            threads={missiveThreads.map((thread) => ({
-              id: thread.id,
-              subject: thread.subject || "Untitled thread",
-              platform: thread.platform,
+        <ClientWorkspace
+          clientId={client.id}
+          taskThreads={missiveThreads.map((thread) => ({
+            id: thread.id,
+            subject: thread.subject || "Untitled thread",
+            platform: thread.platform,
+          }))}
+          requests={taskRequests.map(toTaskCard)}
+          aliases={replyAliases}
+          fallbackAddress={configuredFallbackAddress()}
+          threads={missiveThreads.map((thread) => ({
+            id: thread.id,
+            subject: thread.subject || "Untitled thread",
+            platform: thread.platform,
+            replyFromAddress: thread.replyFromAddress,
+            quoPhoneNumberId: thread.quoPhoneNumberId,
+            draftStatus: thread.draftStatus,
+            draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
+          }))}
+          botDrafts={outbound
+            .filter((item) => item.status === "draft")
+            .map((item) => ({
+              id: item.id,
+              threadId: item.threadId,
+              body: item.body,
+              subject: item.subject,
+              fromAddress: item.fromAddress,
+              toAddress: item.toAddress,
+              cc: splitAddresses(item.cc),
+              notesForAm: item.notesForAm,
+              source: item.source,
+              sources: Array.isArray(item.sources) ? (item.sources as { title?: string; url?: string }[]) : [],
             }))}
-            requests={taskRequests.map(toTaskCard)}
-          />
-          <Composer
-            clientId={client.id}
-            aliases={replyAliases}
-            fallbackAddress={configuredFallbackAddress()}
-            threads={missiveThreads.map((thread) => ({
-              id: thread.id,
-              subject: thread.subject || "Untitled thread",
-              platform: thread.platform,
-              replyFromAddress: thread.replyFromAddress,
-              quoPhoneNumberId: thread.quoPhoneNumberId,
-              draftStatus: thread.draftStatus,
-              draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
-            }))}
-            botDrafts={outbound
-              .filter((item) => item.source === "bot" && item.status === "draft")
-              .map((item) => ({
-                id: item.id,
-                threadId: item.threadId,
-                body: item.body,
-                subject: item.subject,
-                fromAddress: item.fromAddress,
-                notesForAm: item.notesForAm,
-                sources: Array.isArray(item.sources) ? (item.sources as { title?: string; url?: string }[]) : [],
-              }))}
-          />
-        </div>
+          messages={messages}
+          outbound={outbound}
+        >
+          <dl className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Stat label="Assigned AMs" value={client.ams.map((link) => link.am.name).join(", ") || "Unassigned"} />
+            <Stat label="Preferred channel" value={client.preferredChannel || "Not set"} />
+            <Stat label="Last inbound" value={inbound.relative} detail={inbound.absolute} />
+            <Stat label="Last outbound" value={outboundWhen.relative} detail={outboundWhen.absolute} />
+            <Stat label="Open threads" value={String(openThreads)} />
+            <Stat label="Messages, 30 days" value={String(messages30)} />
+          </dl>
+          {messages.length === 300 ? <p className="mt-6 text-xs text-[#6f675e]">Showing the latest 300 messages.</p> : null}
+        </ClientWorkspace>
 
         {drafts.length > 0 ? (
           <section className="mt-6">
