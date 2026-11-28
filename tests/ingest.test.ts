@@ -148,6 +148,7 @@ describe("missive import and drafts", () => {
     });
     expect(thread?.client?.name).toBe("Vitest Label Co");
     expect(thread?.needsReply).toBe(true);
+    expect(thread?.replyFromAddress).toBe("bpaixao@dingusandzazzy.com");
     const labeled = await prisma.client.findUnique({ where: { name: "Vitest Label Co" } });
     expect(labeled?.missiveLabelId).toBe("label-vitest");
 
@@ -177,7 +178,24 @@ describe("missive import and drafts", () => {
     const audit = await prisma.auditLog.findFirst({ where: { entityId: result.draftId } });
     expect(audit?.action).toBe("draft.create");
     expect(audit?.actorEmail).toBe("dev@dingusandzazzy.com");
-    expect(audit?.metadata).toMatchObject({ send: false, status: "failed" });
+    expect(audit?.metadata).toMatchObject({
+      send: false,
+      status: "failed",
+      fromAddress: "bpaixao@dingusandzazzy.com",
+    });
+    const wrongFrom = await createMissiveDraft({
+      actorEmail: "dev@dingusandzazzy.com",
+      actorName: "Dev account",
+      clientId: labeled!.id,
+      threadId: thread!.id,
+      body: "This From address is not ours.",
+      fromAddress: "person@gmail.com",
+    });
+    expect(wrongFrom.ok).toBe(false);
+    if (!wrongFrom.ok) {
+      expect(wrongFrom.status).toBe(400);
+      expect(wrongFrom.error).toMatch(/Nothing was sent/);
+    }
     const draft = await prisma.draft.findUnique({ where: { id: result.draftId } });
     expect(draft?.status).toBe("failed");
     expect(JSON.stringify(draft?.raw ?? {})).not.toMatch(/"send":true/);

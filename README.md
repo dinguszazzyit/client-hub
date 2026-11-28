@@ -58,7 +58,8 @@ See `.env.example`. Secrets stay in the environment. Do not commit `.env`.
 | `MISSIVE_TEAM_ID` | with token | Mailbox filter `team_all`. Conversations require one mailbox filter |
 | `MISSIVE_SHARED_LABEL_ID` | alternative | Comma-separated shared label ids (`shared_label`) if you are not using a team mailbox |
 | `MISSIVE_ORGANIZATION_ID` | no | Sent with drafts when you want the conversation linked to the org |
-| `MISSIVE_FROM_ADDRESS` / `MISSIVE_FROM_NAME` | recommended | Alias the token owner is allowed to draft from. Defaults to the signed-in AM |
+| `MISSIVE_ALIASES` | no | Extra Missive aliases outside `ALLOWED_EMAIL_DOMAIN`, comma-separated. Matched as reply-from addresses |
+| `MISSIVE_FROM_ADDRESS` / `MISSIVE_FROM_NAME` | no | Fallback From only when the thread has no D&Z recipient. Drafts are blocked if this is empty too |
 | `MISSIVE_FETCH_BODIES` | no | `false` stores previews only and skips `GET /v1/messages/:id` |
 | `MISSIVE_PAGE_LIMIT` | no | Conversation page size, clamped to 2..50. Default 25 |
 | `APP_TIME_ZONE` | no | Default `America/Toronto` |
@@ -86,10 +87,11 @@ Base URL `https://public.missiveapp.com/v1`, bearer `MISSIVE_API_TOKEN`.
 - Messages and threads upsert on `(platform, external_id)`.
 - The client spaces requests to about 5 per second and 900 per 15 minutes, and backs off on HTTP 429 using `Retry-After` or exponential delay.
 - **Drafts** are `POST /v1/drafts` with `send: false`. The payload builder throws if `send` is anything else or if `send_at` is present. There is no send endpoint in this app.
+- The From address is the D&Z recipient on the latest inbound message in the thread (To, then Cc). That includes `@ALLOWED_EMAIL_DOMAIN` and any `MISSIVE_ALIASES`. Sync, backfill, and ingest store it on `threads.reply_from_address`. A forwarded message uses the original To/Cc inside the forwarded header. The composer lists the aliases already seen on that client's threads and sends the chosen one as `from_field`. `MISSIVE_FROM_ADDRESS` is used only when that lookup finds nothing. If neither exists, draft creation is blocked and nothing is written to Missive.
 
 When `MISSIVE_API_TOKEN` is missing, backfill and sync print a skip reason and exit 0. The reply box records a failed draft plus an audit row and does not call Missive.
 
-Set `MISSIVE_FROM_ADDRESS` to an alias the token's user can send as. Missive rejects drafts from an address that alias does not own.
+`MISSIVE_FROM_ADDRESS` still has to be an alias the token's user can send as when it is used. Missive rejects drafts from an address that alias does not own.
 
 ## Other connectors
 
@@ -156,8 +158,8 @@ Build does not run the seed. Migrate runs before `next build` so the database ex
 
 ## Data model
 
-`clients`, `client_domains`, `ams`, `client_ams`, `channels`, `threads`, `messages`, `drafts`, `audit_log`. Threads and messages are unique on `(platform, external_id)`. Messages store direction, sender, recipients, subject, text, html, `sent_at`, and the raw provider JSON. `read_states` tracks per-AM unread. `sync_state` stores the Missive cursor.
+`clients`, `client_domains`, `ams`, `client_ams`, `channels`, `threads`, `messages`, `drafts`, `audit_log`. Threads and messages are unique on `(platform, external_id)`. Threads store `reply_from_address`, the D&Z alias a reply draft should use. Messages store direction, sender, recipients, subject, text, html, `sent_at`, and the raw provider JSON. `read_states` tracks per-AM unread. `sync_state` stores the Missive cursor.
 
 ## Tests
 
-`npm test` needs the same Postgres as `DATABASE_URL`. It covers ingest auth, Zod validation, idempotent upserts, seed replay, label/domain matching, conversation pagination, the 5 req/s budget, and the guarantee that a Missive draft payload cannot set `send: true`.
+`npm test` needs the same Postgres as `DATABASE_URL`. It covers ingest auth, Zod validation, idempotent upserts, seed replay, label/domain matching, conversation pagination, the 5 req/s budget, reply-from selection (several recipients, Cc, forwarded mail, no match), and the guarantee that a Missive draft payload cannot set `send: true`.

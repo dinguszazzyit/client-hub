@@ -4,6 +4,7 @@ const recipientSchema = z
   .object({
     name: z.string().trim().max(200).optional(),
     address: z.string().trim().max(320).optional(),
+    field: z.enum(["to", "cc", "bcc"]).optional(),
   })
   .strict()
   .refine((value) => Boolean(value.name || value.address), {
@@ -61,5 +62,6 @@ export const draftRequestSchema = z
     threadId: z.string().trim().min(1).max(64),
     body: z.string().trim().min(1).max(20_000),
     subject: z.string().trim().max(500).optional(),
+    fromAddress: z.string().trim().email().max(320).optional(),
   })
   .strict();

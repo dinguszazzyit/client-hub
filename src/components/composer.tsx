@@ -1,20 +1,40 @@
 "use client";
 
 import { platformLabel } from "@/lib/constants";
+import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-type ThreadOption = { id: string; subject: string; platform: string };
+type ThreadOption = {
+  id: string;
+  subject: string;
+  platform: string;
+  replyFromAddress: string | null;
+};
 
-export function Composer({ clientId, threads }: { clientId: string; threads: ThreadOption[] }) {
+export function Composer({
+  clientId,
+  threads,
+  aliases,
+  fallbackAddress,
+}: {
+  clientId: string;
+  threads: ThreadOption[];
+  aliases: string[];
+  fallbackAddress: string | null;
+}) {
   const router = useRouter();
   const missive = threads.filter((thread) => thread.platform === "missive");
   const [threadId, setThreadId] = useState(missive[0]?.id ?? "");
+  const [fromAddress, setFromAddress] = useState(defaultFrom(missive[0], fallbackAddress));
   const [body, setBody] = useState("");
   const [subject, setSubject] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [link, setLink] = useState<string | null>(null);
+  const selected = missive.find((thread) => thread.id === threadId) ?? null;
+  const fromOptions = optionsFor(selected, aliases, fallbackAddress);
+  const blocked = !fromAddress;
 
   if (missive.length === 0) {
     return (
@@ -24,8 +44,21 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
     );
   }
 
+  function chooseThread(id: string) {
+    const thread = missive.find((item) => item.id === id) ?? null;
+    setThreadId(id);
+    setFromAddress(defaultFrom(thread, fallbackAddress));
+    setState("idle");
+    setMessage("");
+  }
+
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (!fromAddress) {
+      setState("error");
+      setMessage(MISSING_REPLY_FROM_ERROR);
+      return;
+    }
     setState("saving");
     setMessage("");
     setLink(null);
@@ -36,10 +69,11 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
         clientId,
         threadId,
         body,
+        fromAddress,
         ...(subject.trim() ? { subject: subject.trim() } : {}),
       }),
     });
-    const json = (await response.json().catch(() => ({}))) as { error?: string; sourceUrl?: string };
+    const json = (await response.json().catch(() => ({}))) as { error?: string; sourceUrl?: string; fromAddress?: string };
     if (!response.ok) {
       setState("error");
       setMessage(json.error || "Could not create the draft.");
@@ -47,7 +81,7 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
       return;
     }
     setState("done");
-    setMessage("Draft created in Missive. Nothing was sent.");
+    setMessage(`Draft created in Missive from ${json.fromAddress || fromAddress}. Nothing was sent.`);
     setLink(json.sourceUrl || null);
     setBody("");
     router.refresh();
@@ -59,17 +93,41 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
         <h2 className="font-display text-xl text-ink">Reply</h2>
         <p className="text-xs text-[#6f675e]">Creates a Missive draft. Nothing is sent until someone sends it in Missive.</p>
       </div>
+      {blocked ? (
+        <p className="mt-3 text-sm text-clay" role="alert">
+          {MISSING_REPLY_FROM_ERROR}
+        </p>
+      ) : null}
       <form onSubmit={onSubmit} className="mt-3 space-y-3">
         <label className="block text-xs font-medium text-[#6f675e]">
           Thread
           <select
             value={threadId}
-            onChange={(event) => setThreadId(event.target.value)}
+            onChange={(event) => chooseThread(event.target.value)}
             className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink"
           >
             {missive.map((thread) => (
               <option key={thread.id} value={thread.id}>
                 {platformLabel(thread.platform)} · {thread.subject}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-xs font-medium text-[#6f675e]">
+          From
+          <select
+            value={fromAddress}
+            onChange={(event) => setFromAddress(event.target.value)}
+            disabled={fromOptions.length === 0}
+            aria-label="From address"
+            className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink disabled:bg-[#f6f1ea]"
+          >
+            {fromOptions.length === 0 ? <option value="">No D&Z alias</option> : null}
+            {fromOptions.map((address) => (
+              <option key={address} value={address}>
+                {address}
+                {selected?.replyFromAddress === address ? " · this thread" : ""}
+                {!selected?.replyFromAddress && fallbackAddress === address ? " · fallback" : ""}
               </option>
             ))}
           </select>
@@ -97,7 +155,7 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={state === "saving" || !body.trim()}
+            disabled={state === "saving" || !body.trim() || blocked}
             className="rounded-full bg-espresso px-4 py-2 text-sm text-[#f6f1ea] disabled:opacity-50"
           >
             {state === "saving" ? "Creating draft…" : "Create Missive draft"}
@@ -116,4 +174,15 @@ export function Composer({ clientId, threads }: { clientId: string; threads: Thr
       </form>
     </section>
   );
+}
+
+function defaultFrom(thread: ThreadOption | null | undefined, fallbackAddress: string | null) {
+  return thread?.replyFromAddress || fallbackAddress || "";
+}
+
+function optionsFor(thread: ThreadOption | null, aliases: string[], fallbackAddress: string | null) {
+  const options = new Set(aliases);
+  if (thread?.replyFromAddress) options.add(thread.replyFromAddress);
+  if (!thread?.replyFromAddress && fallbackAddress) options.add(fallbackAddress);
+  return [...options].sort();
 }

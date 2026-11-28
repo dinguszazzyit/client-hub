@@ -53,14 +53,24 @@ export function collectEmails(conversation: MissiveConversation, messages: Missi
 
 export function messageRecipients(message: MissiveMessage) {
   const seen = new Set<string>();
-  const recipients: { name?: string; address?: string }[] = [];
-  for (const field of [...(message.to_fields ?? []), ...(message.cc_fields ?? [])]) {
-    const address = fieldAddress(field) ?? undefined;
-    const name = fieldName(field) ?? undefined;
-    const key = address || name || "";
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    recipients.push({ ...(name ? { name } : {}), ...(address ? { address } : {}) });
+  const recipients: { name?: string; address?: string; field: "to" | "cc" }[] = [];
+  const groups: { field: "to" | "cc"; parties: MissiveMessage["to_fields"] }[] = [
+    { field: "to", parties: message.to_fields },
+    { field: "cc", parties: message.cc_fields },
+  ];
+  for (const group of groups) {
+    for (const party of group.parties ?? []) {
+      const address = fieldAddress(party) ?? undefined;
+      const name = fieldName(party) ?? undefined;
+      const key = `${group.field}:${address || name || ""}`;
+      if ((!address && !name) || seen.has(key)) continue;
+      seen.add(key);
+      recipients.push({
+        field: group.field,
+        ...(name ? { name } : {}),
+        ...(address ? { address } : {}),
+      });
+    }
   }
   return recipients;
 }

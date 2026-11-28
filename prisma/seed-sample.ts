@@ -188,8 +188,8 @@ async function main() {
         senderAddress: message.direction === "outbound" ? thread.client.am.email : message.senderAddress,
         recipients:
           message.direction === "outbound"
-            ? [{ name: "Client", address: `hello@${thread.client.client.domains[0]?.domain || "example.com"}` }]
-            : [{ name: thread.client.am.name, address: thread.client.am.email }],
+            ? [{ name: "Client", address: `hello@${thread.client.client.domains[0]?.domain || "example.com"}`, field: "to" as const }]
+            : inboundRecipients(thread),
         sourceUrl: thread.sourceUrl,
         clientId: thread.client.client.id,
         sample: true,
@@ -224,6 +224,23 @@ type SampleThread = {
     senderAddress?: string;
   }[];
 };
+
+function inboundRecipients(thread: SampleThread) {
+  const alias = missiveAlias(thread.externalId);
+  if (!alias) {
+    return [{ name: thread.client.am.name, address: thread.client.am.email, field: "to" as const }];
+  }
+  return [
+    { name: "Dingus & Zazzy", address: alias, field: "to" as const },
+    { name: thread.client.am.name, address: thread.client.am.email, field: "cc" as const },
+  ];
+}
+
+function missiveAlias(externalId: string) {
+  if (!externalId.includes("missive")) return null;
+  if (externalId.includes("century") || externalId.includes("station")) return "media@dingusandzazzy.com";
+  return "hi@dingusandzazzy.com";
+}
 
 function out(client: Person, days: number, hours: number, subject: string, body: string) {
   return { direction: "outbound" as const, sentAt: ago(days, hours), subject, body, senderName: client.am.name, senderAddress: client.am.email };

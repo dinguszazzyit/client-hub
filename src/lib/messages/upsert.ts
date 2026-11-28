@@ -1,7 +1,13 @@
 import { Prisma } from "@prisma/client";
+import { agencyDomain } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
+import { configuredAliases, readRecipients, selectReplyFromAddress } from "@/lib/missive/reply-from";
 
-export type NormalizedRecipient = { name?: string | null; address?: string | null };
+export type NormalizedRecipient = {
+  name?: string | null;
+  address?: string | null;
+  field?: "to" | "cc" | "bcc" | null;
+};
 
 export type NormalizedMessageInput = {
   platform: string;
@@ -34,6 +40,9 @@ function cleanRecipients(recipients: NormalizedRecipient[] | undefined) {
     .map((recipient) => ({
       ...(recipient.name ? { name: recipient.name } : {}),
       ...(recipient.address ? { address: recipient.address } : {}),
+      ...(recipient.field === "to" || recipient.field === "cc" || recipient.field === "bcc"
+        ? { field: recipient.field }
+        : {}),
     }))
     .filter((recipient) => recipient.name || recipient.address);
 }
@@ -130,6 +139,15 @@ async function recomputeThread(
     tx.message.findFirst({ where: { threadId, direction: "inbound" }, orderBy: { sentAt: "desc" } }),
     tx.message.findFirst({ where: { threadId, direction: "outbound" }, orderBy: { sentAt: "desc" } }),
   ]);
+  const replyFromAddress = lastInbound
+    ? selectReplyFromAddress({
+        recipients: readRecipients(lastInbound.recipients),
+        bodyText: lastInbound.bodyText,
+        subject: lastInbound.subject,
+        agencyDomain: agencyDomain(),
+        aliases: configuredAliases(),
+      })
+    : null;
   await tx.thread.update({
     where: { id: threadId },
     data: {
@@ -137,6 +155,7 @@ async function recomputeThread(
       lastInboundAt: lastInbound?.sentAt ?? null,
       lastOutboundAt: lastOutbound?.sentAt ?? null,
       needsReply: status === "open" && latest?.direction === "inbound",
+      replyFromAddress,
     },
   });
 }
