@@ -2,7 +2,7 @@
 
 Client-first inbox for Dingus & Zazzy account managers. Every inbound and outbound client message — Missive today, Slack, Teams, ClickUp, Asana, Fireflies, and anything else later — lands on one timeline per client.
 
-Nothing in this app sends a message. The reply box creates a **draft in Missive** and writes an audit log row for who created it. A person sends it from Missive, if they send it at all.
+The reply box can save a draft or ask a signed-in D&Z user to approve a send. The cron worker is the only thing that delivers an approved message. Unapproved drafts are never sent.
 
 ## Stack
 
@@ -63,11 +63,18 @@ See `.env.example`. Secrets stay in the environment. Do not commit `.env`.
 | `MISSIVE_FETCH_BODIES` | no | `false` stores previews only and skips `GET /v1/messages/:id` |
 | `MISSIVE_PAGE_LIMIT` | no | Conversation page size, clamped to 2..50. Default 25 |
 | `APP_TIME_ZONE` | no | Default `America/Toronto` |
-| `DEV_AUTH_BYPASS` | local only | `true` skips Google. Never set this in production |
+| `ADMIN_EMAILS` | no | Comma-separated emails that are always admins, even with no `ams` row |
+| `QUO_API_KEY` | no | Quo (OpenPhone) key. Empty skips SMS ingest and sending |
+| `QUO_API_BASE` | no | Defaults to `https://api.openphone.com` |
+| `DEV_AUTH_BYPASS` | local only | `true` skips Google. Never set this in production. That dev address sees no clients unless it is an AM or listed in `ADMIN_EMAILS` |
 
 ## Auth
 
 Google sign-in goes through Auth.js. The `signIn` callback allows the account only when the email is verified and ends with `@ALLOWED_EMAIL_DOMAIN`. Everyone else lands on the login page with an access-denied message.
+
+Each signed-in email is matched to `ams.email`. `ams.role` is `am` or `admin`. `ADMIN_EMAILS` is always admin. Admins see every client. Account managers see only clients linked in `client_ams`, and that filter is applied in the queries and API routes. A D&Z user with no `ams` row sees only “Ask an admin to assign you”. They cannot approve a send. An account manager can approve only their own clients.
+
+Approved rows live in `outbound_messages`. `/api/cron/sync` and `/api/cron/send` (same `CRON_SECRET`) claim each row by setting `status=sending`, deliver it, then mark `sent` or return it to `approved` until 3 attempts. Missive email is `POST /v1/drafts` with `send: true`, from `threads.reply_from_address`, and only if that address is on the agency domain or `MISSIVE_ALIASES`. Quo SMS is `POST /v1/messages` on `QUO_API_BASE` with `Authorization: $QUO_API_KEY`, from the Quo phone number id stored on the thread. Slack, Teams, and Monday adapters return `not connected`. ClickUp is not a client channel. Quo calls and messages are polled into the timeline when `QUO_API_KEY` is set and the other party’s number is in `client_phones`.
 
 API routes that are not the hub UI use their own bearer tokens and do not accept a browser session:
 

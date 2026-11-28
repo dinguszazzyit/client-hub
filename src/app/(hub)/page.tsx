@@ -1,9 +1,15 @@
 import { DashboardView } from "@/components/dashboard-view";
 import { HubFrame } from "@/components/hub-frame";
+import { scopeFromViewer } from "@/lib/access";
+import { getViewer } from "@/lib/viewer";
 import { getDashboard } from "@/lib/queries";
+import { redirect } from "next/navigation";
 
 export default async function DashboardPage() {
-  const data = await getDashboard();
+  const viewer = await getViewer();
+  if (viewer.kind === "anonymous") redirect("/login");
+  if (viewer.kind === "unassigned") return <HubFrame />;
+  const data = await getDashboard(scopeFromViewer(viewer));
   return (
     <HubFrame>
       <DashboardView

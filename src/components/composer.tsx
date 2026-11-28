@@ -2,6 +2,7 @@
 
 import { platformLabel } from "@/lib/constants";
 import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
+import { channelForPlatform } from "@/lib/outbound/policy";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -10,6 +11,7 @@ type ThreadOption = {
   subject: string;
   platform: string;
   replyFromAddress: string | null;
+  quoPhoneNumberId: string | null;
 };
 
 export function Composer({
@@ -24,22 +26,24 @@ export function Composer({
   fallbackAddress: string | null;
 }) {
   const router = useRouter();
-  const missive = threads.filter((thread) => thread.platform === "missive");
+  const missive = threads.filter((thread) => channelForPlatform(thread.platform));
   const [threadId, setThreadId] = useState(missive[0]?.id ?? "");
   const [fromAddress, setFromAddress] = useState(defaultFrom(missive[0], fallbackAddress));
+  const [confirming, setConfirming] = useState(false);
   const [body, setBody] = useState("");
   const [subject, setSubject] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
   const [message, setMessage] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const selected = missive.find((thread) => thread.id === threadId) ?? null;
+  const channel = selected ? channelForPlatform(selected.platform) : null;
   const fromOptions = optionsFor(selected, aliases, fallbackAddress);
-  const blocked = !fromAddress;
+  const blocked = (channel === "missive_email" && !fromAddress) || (channel === "quo_sms" && !selected?.quoPhoneNumberId);
 
   if (missive.length === 0) {
     return (
       <section className="rounded-2xl border border-dashed border-line bg-card px-4 py-4 text-sm text-[#6f675e]">
-        No Missive thread yet, so there is nowhere to leave a draft. Slack, ClickUp, and Fireflies connectors are stubs and never send.
+        No client channel thread yet. ClickUp is internal only and is never a place to message a client.
       </section>
     );
   }
@@ -52,9 +56,8 @@ export function Composer({
     setMessage("");
   }
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!fromAddress) {
+  async function submit(action: "draft" | "approve") {
+    if (blocked) {
       setState("error");
       setMessage(MISSING_REPLY_FROM_ERROR);
       return;
@@ -62,27 +65,28 @@ export function Composer({
     setState("saving");
     setMessage("");
     setLink(null);
-    const response = await fetch("/api/drafts", {
+    setConfirming(false);
+    const response = await fetch("/api/outbound", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         clientId,
         threadId,
         body,
-        fromAddress,
+        action,
+        ...(fromAddress ? { fromAddress } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
       }),
     });
-    const json = (await response.json().catch(() => ({}))) as { error?: string; sourceUrl?: string; fromAddress?: string };
+    const json = (await response.json().catch(() => ({}))) as { error?: string; outboundStatus?: string };
     if (!response.ok) {
       setState("error");
-      setMessage(json.error || "Could not create the draft.");
+      setMessage(json.error || "Could not save the message.");
       router.refresh();
       return;
     }
     setState("done");
-    setMessage(`Draft created in Missive from ${json.fromAddress || fromAddress}. Nothing was sent.`);
-    setLink(json.sourceUrl || null);
+    setMessage(action === "approve" ? "Approved. The send worker will deliver it. Nothing is sent from this page." : "Draft saved. It will not send until you confirm.");
     setBody("");
     router.refresh();
   }
@@ -91,14 +95,20 @@ export function Composer({
     <section className="rounded-2xl border border-line bg-card p-4 shadow-card">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-xl text-ink">Reply</h2>
-        <p className="text-xs text-[#6f675e]">Creates a Missive draft. Nothing is sent until someone sends it in Missive.</p>
+        <p className="text-xs text-[#6f675e]">Save a draft, or confirm a send. Delivery happens only after approval, from the cron worker.</p>
       </div>
       {blocked ? (
         <p className="mt-3 text-sm text-clay" role="alert">
           {MISSING_REPLY_FROM_ERROR}
         </p>
       ) : null}
-      <form onSubmit={onSubmit} className="mt-3 space-y-3">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit("draft");
+        }}
+        className="mt-3 space-y-3"
+      >
         <label className="block text-xs font-medium text-[#6f675e]">
           Thread
           <select
@@ -152,13 +162,35 @@ export function Composer({
             className="mt-1 w-full resize-y rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brass"
           />
         </label>
+        {confirming ? (
+          <div className="rounded-xl border border-[#ead7b0] bg-[#f8efdc] px-3 py-3 text-sm text-[#6a4b16]">
+            <p>Send this message to the client? A signed-in D&amp;Z account manager has to approve it, and the worker delivers it.</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => submit("approve")} className="rounded-full bg-espresso px-3 py-1.5 text-xs text-[#f6f1ea]">
+                Confirm send
+              </button>
+              <button type="button" onClick={() => setConfirming(false)} className="rounded-full border border-line px-3 py-1.5 text-xs">
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-3">
           <button
-            type="submit"
+            type="button"
+            onClick={() => submit("draft")}
+            disabled={state === "saving" || !body.trim()}
+            className="rounded-full border border-line px-4 py-2 text-sm disabled:opacity-50"
+          >
+            Save draft
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirming(true)}
             disabled={state === "saving" || !body.trim() || blocked}
             className="rounded-full bg-espresso px-4 py-2 text-sm text-[#f6f1ea] disabled:opacity-50"
           >
-            {state === "saving" ? "Creating draft…" : "Create Missive draft"}
+            {state === "saving" ? "Saving…" : "Send"}
           </button>
           {message ? (
             <p className={`text-sm ${state === "error" ? "text-clay" : "text-moss"}`}>

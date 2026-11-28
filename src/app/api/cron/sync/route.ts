@@ -1,5 +1,7 @@
 import { stubConnectors } from "@/lib/connectors";
 import { syncMissive } from "@/lib/missive/sync";
+import { sendApprovedOutbound } from "@/lib/outbound/send";
+import { syncQuo } from "@/lib/quo/sync";
 import { bearerMatches } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -14,6 +16,8 @@ async function run(request: Request) {
     bearerMatches(alt ? `Bearer ${alt}` : null, secret);
   if (!authorized) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
+  const outbound = await sendApprovedOutbound();
+  const quo = await syncQuo();
   const missive = await syncMissive({ mode: "incremental" });
   const stubs = [];
   for (const connector of stubConnectors) {
@@ -25,6 +29,8 @@ async function run(request: Request) {
     imported_messages: missive.messages,
     backfill_complete: missive.backfillComplete,
     next_checkpoint: missive.nextCheckpoint,
+    outbound,
+    quo,
     missive,
     stubs,
   });

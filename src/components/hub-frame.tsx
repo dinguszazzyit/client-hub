@@ -1,15 +1,31 @@
 import { signOut } from "@/auth";
 import { Shell } from "@/components/shell";
+import { scopeFromViewer } from "@/lib/access";
+import { getViewer } from "@/lib/viewer";
 import { devBypassEnabled } from "@/lib/env";
 import { hasSampleMessages, loadSidebar } from "@/lib/queries";
-import { getActor } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-export async function HubFrame({ children }: { children: React.ReactNode }) {
-  const actor = await getActor();
-  if (!actor) redirect("/login");
-  const [clients, sample] = await Promise.all([loadSidebar(actor.email), hasSampleMessages()]);
+export async function HubFrame({ children }: { children?: React.ReactNode }) {
+  const viewer = await getViewer();
+  if (viewer.kind === "anonymous") redirect("/login");
+  if (viewer.kind === "unassigned") {
+    return (
+      <main className="grid min-h-screen place-items-center bg-paper px-6 text-ink">
+        <div className="max-w-md text-center">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">Dingus &amp; Zazzy</p>
+          <h1 className="mt-2 font-display text-4xl">Ask an admin to assign you</h1>
+          <p className="mt-3 text-sm text-[#6f675e]">
+            {viewer.email} is signed in, but there is no account-manager record for that address yet.
+          </p>
+        </div>
+      </main>
+    );
+  }
+  const actor = { email: viewer.email, name: viewer.email };
+  const scope = scopeFromViewer(viewer);
+  const [clients, sample] = await Promise.all([loadSidebar(actor.email, scope), hasSampleMessages(scope)]);
   const bypass = devBypassEnabled();
 
   return (

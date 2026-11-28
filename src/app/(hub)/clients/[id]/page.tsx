@@ -2,8 +2,9 @@ import { Composer } from "@/components/composer";
 import { HubFrame } from "@/components/hub-frame";
 import { Timeline } from "@/components/timeline";
 import { formatPair } from "@/lib/format";
+import { scopeFromViewer } from "@/lib/access";
+import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
-import { getActor } from "@/lib/session";
 import { getClientPage, markClientRead } from "@/lib/queries";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -12,20 +13,23 @@ type Params = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { id } = await params;
-  const page = await getClientPage(id);
+  const viewer = await getViewer();
+  const page = viewer.kind === "am" || viewer.kind === "admin" ? await getClientPage(id, scopeFromViewer(viewer)) : null;
   return { title: page?.client.name || "Client" };
 }
 
 export default async function ClientPage({ params }: Params) {
-  const actor = await getActor();
-  if (!actor) redirect("/login");
+  const viewer = await getViewer();
+  if (viewer.kind === "anonymous") redirect("/login");
+  if (viewer.kind === "unassigned") return <HubFrame />;
   const { id } = await params;
-  await markClientRead(actor.email, id);
-  const page = await getClientPage(id);
+  const scope = scopeFromViewer(viewer);
+  const page = await getClientPage(id, scope);
   if (!page) notFound();
-  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, replyAliases } = page;
+  await markClientRead(viewer.email, id);
+  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
-  const outbound = formatPair(lastOutbound?.sentAt);
+  const outboundWhen = formatPair(lastOutbound?.sentAt);
 
   return (
     <HubFrame>
@@ -44,7 +48,7 @@ export default async function ClientPage({ params }: Params) {
           <Stat label="Assigned AMs" value={client.ams.map((link) => link.am.name).join(", ") || "Unassigned"} />
           <Stat label="Preferred channel" value={client.preferredChannel || "Not set"} />
           <Stat label="Last inbound" value={inbound.relative} detail={inbound.absolute} />
-          <Stat label="Last outbound" value={outbound.relative} detail={outbound.absolute} />
+          <Stat label="Last outbound" value={outboundWhen.relative} detail={outboundWhen.absolute} />
           <Stat label="Open threads" value={String(openThreads)} />
           <Stat label="Messages, 30 days" value={String(messages30)} />
         </dl>
@@ -52,7 +56,7 @@ export default async function ClientPage({ params }: Params) {
         <div className="mt-8">
           <h2 className="mb-3 font-display text-2xl">Timeline</h2>
           {messages.length === 300 ? <p className="mb-3 text-xs text-[#6f675e]">Showing the latest 300 messages.</p> : null}
-          <Timeline messages={messages} />
+          <Timeline messages={messages} outbound={outbound} />
         </div>
 
         <div className="mt-6">
@@ -65,6 +69,7 @@ export default async function ClientPage({ params }: Params) {
               subject: thread.subject || "Untitled thread",
               platform: thread.platform,
               replyFromAddress: thread.replyFromAddress,
+              quoPhoneNumberId: thread.quoPhoneNumberId,
             }))}
           />
         </div>
