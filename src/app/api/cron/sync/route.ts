@@ -1,27 +1,28 @@
 import { stubConnectors } from "@/lib/connectors";
+import { authorizeCron } from "@/lib/cron-auth";
+import { CRON_TOTAL_BUDGET_MS, MISSIVE_CRON_BUDGET_MS, QUO_CRON_BUDGET_MS, remainingSlice } from "@/lib/cron-budget";
 import { syncMissive } from "@/lib/missive/sync";
 import { sendApprovedOutbound } from "@/lib/outbound/send";
 import { syncQuo } from "@/lib/quo/sync";
-import { bearerMatches } from "@/lib/security";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
 async function run(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return Response.json({ error: "CRON_SECRET is not set" }, { status: 503 });
-  const alt = request.headers.get("x-cron-secret");
-  const authorized =
-    bearerMatches(request.headers.get("authorization"), secret) ||
-    bearerMatches(alt ? `Bearer ${alt}` : null, secret);
-  if (!authorized) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const denied = authorizeCron(request);
+  if (denied) return denied;
 
+  const started = Date.now();
   const outbound = await sendApprovedOutbound();
-  const quo = await syncQuo();
-  const missive = await syncMissive({ mode: "incremental" });
+  const quoMs = remainingSlice(Date.now() - started, QUO_CRON_BUDGET_MS);
+  const quo = quoMs >= 1_000 ? await syncQuo({ budgetMs: quoMs }) : skippedQuo();
+  const missiveMs = remainingSlice(Date.now() - started, MISSIVE_CRON_BUDGET_MS);
+  const missive = missiveMs >= 1_000 ? await syncMissive({ mode: "incremental", budgetMs: missiveMs }) : skippedMissive();
   const stubs = [];
-  for (const connector of stubConnectors) {
-    stubs.push(await connector.sync());
+  if (Date.now() - started < CRON_TOTAL_BUDGET_MS) {
+    for (const connector of stubConnectors) {
+      stubs.push(await connector.sync());
+    }
   }
   return Response.json({
     ok: missive.ok,
@@ -29,11 +30,48 @@ async function run(request: Request) {
     imported_messages: missive.messages,
     backfill_complete: missive.backfillComplete,
     next_checkpoint: missive.nextCheckpoint,
+    budgets: { totalMs: CRON_TOTAL_BUDGET_MS, quoMs, missiveMs },
     outbound,
     quo,
     missive,
     stubs,
   });
+}
+
+function skippedQuo() {
+  return {
+    ok: true,
+    skipped: true,
+    reason: "No time left in this cron run",
+    mode: "backfill" as const,
+    messages: 0,
+    conversations: 0,
+    matched: 0,
+    unmatched: 0,
+    finished: false,
+    backfillComplete: false,
+    nextCheckpoint: null,
+    stoppedForBudget: true,
+  };
+}
+
+function skippedMissive() {
+  return {
+    ok: true,
+    skipped: true,
+    reason: "No time left in this cron run",
+    mode: "incremental" as const,
+    conversations: 0,
+    messages: 0,
+    matchedClients: 0,
+    unmatched: 0,
+    errors: [],
+    since: new Date().toISOString(),
+    until: new Date().toISOString(),
+    backfillComplete: false,
+    nextCheckpoint: null,
+    stoppedForBudget: true,
+  };
 }
 
 export const GET = run;

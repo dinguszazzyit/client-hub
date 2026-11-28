@@ -5,20 +5,19 @@ import {
   BACKFILL_WINDOW_MS,
   INCREMENTAL_OVERLAP_MS,
   LOCK_STALE_MS,
-  SYNC_BUDGET_MS,
   needsHistoricalBackfill,
 } from "@/lib/missive/checkpoint";
 import {
   listQuoCallPage,
-  listQuoContacts,
   listQuoConversations,
   listQuoMessagePage,
   listQuoPhoneNumbers,
-  parseQuoContact,
+  searchQuoContactByPhone,
   quoConfigured,
 } from "@/lib/quo/client";
 import { matchQuoParticipants, normalizeClientName, type QuoContactInfo, type QuoMatch, type QuoMatchIndex } from "@/lib/quo/match";
 import { normalizePhone } from "@/lib/quo/phone";
+import { QUO_CRON_BUDGET_MS } from "@/lib/cron-budget";
 import { QuoRateLimiter } from "@/lib/quo/rate-limit";
 
 const SYNC_ID = "quo";
@@ -30,11 +29,7 @@ type Checkpoint = {
   conversationId: string | null;
   phase: "messages" | "calls" | null;
   itemPageToken: string | null;
-  contactPageToken: string | null;
-  contacts: StoredContact[];
 };
-
-type StoredContact = { phone: string; emails: string[]; company: string | null };
 
 type QuoConversation = {
   id: string;
@@ -71,7 +66,7 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
   const options: SyncOptions = typeof opts === "function" ? { fetchImpl: opts } : (opts ?? {});
   const now = options.now ?? new Date();
   const clock = options.clock ?? Date.now;
-  const deadline = clock() + (options.budgetMs ?? SYNC_BUDGET_MS);
+  const deadline = clock() + (options.budgetMs ?? QUO_CRON_BUDGET_MS);
   const outOfTime = () => clock() >= deadline;
   const limiter = options.limiter ?? new QuoRateLimiter();
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -121,14 +116,9 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
 
   try {
     const index = await loadMatchIndex();
-    const contacts = await loadContacts(fetchImpl, limiter, outOfTime, checkpoint);
-    if (contacts.stopped) {
-      const next = { ...checkpoint, since: since.toISOString(), contactPageToken: contacts.pageToken, contacts: contacts.stored };
-      result.stoppedForBudget = true;
-      result.nextCheckpoint = checkpointLabel(next);
-      await persist(next, { backfillComplete: !historical, lockedAt: null });
-      return result;
-    }
+    const contacts = new QuoContactCache();
+    // Drop a previous contact-book blob. Checkpoints stay small: phone index and page token only.
+    await persist(checkpoint, { backfillComplete: state?.backfillComplete ?? false, lockedAt: now });
 
     const numbers = (await listQuoPhoneNumbers(fetchImpl, limiter)).sort((a, b) => a.id.localeCompare(b.id));
     let phoneIndex = Math.min(checkpoint.phoneIndex, numbers.length);
@@ -169,8 +159,6 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
               conversationId: null,
               phase: null,
               itemPageToken: null,
-              contactPageToken: null,
-              contacts: [],
             }, historical);
           }
           try {
@@ -179,7 +167,7 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
             const imported = await importConversation({
               conversation,
               number,
-              contacts: contacts.map,
+              contactCache: contacts,
               index,
               since,
               fetchImpl,
@@ -195,8 +183,6 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
                 conversationId: conversation.id,
                 phase: imported.phase,
                 itemPageToken: imported.itemPageToken,
-                contactPageToken: null,
-                contacts: [],
               }, historical);
             }
             if (!imported.skipped) {
@@ -224,8 +210,6 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
           conversationId: null,
           phase: null,
           itemPageToken: null,
-          contactPageToken: null,
-          contacts: [],
         };
         result.nextCheckpoint = checkpointLabel(next);
         await persist(next, { backfillComplete: !historical, lockedAt: now });
@@ -242,8 +226,6 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
           conversationId: null,
           phase: null,
           itemPageToken: null,
-          contactPageToken: null,
-          contacts: [],
         }, historical);
       }
     }
@@ -255,8 +237,6 @@ export async function syncQuo(opts?: typeof fetch | SyncOptions): Promise<QuoSyn
       conversationId: null,
       phase: null,
       itemPageToken: null,
-      contactPageToken: null,
-      contacts: [],
     };
     result.backfillComplete = true;
     result.finished = true;
@@ -287,7 +267,7 @@ async function stopForBudget(result: QuoSyncResult, checkpoint: Checkpoint, hist
 async function importConversation(input: {
   conversation: QuoConversation;
   number: { id: string; number: string };
-  contacts: Map<string, QuoContactInfo>;
+  contactCache: QuoContactCache;
   index: QuoMatchIndex;
   since: Date;
   fetchImpl: typeof fetch;
@@ -299,7 +279,6 @@ async function importConversation(input: {
   const participants = input.conversation.participants
     .map((participant) => normalizePhone(participant))
     .filter((participant): participant is string => Boolean(participant && participant !== ourNumber));
-  const match = matchQuoParticipants(participants, input.contacts, input.index);
   const activity = parseDate(input.conversation.lastActivityAt);
   const existing = await prisma.thread.findUnique({
     where: { platform_externalId: { platform: "quo", externalId: input.conversation.id } },
@@ -309,16 +288,14 @@ async function importConversation(input: {
     !input.resume &&
     Boolean(existing?.lastMessageAt && activity && existing.lastMessageAt.getTime() === activity.getTime());
   if (unchanged) {
-    await applyClassification({
-      conversation: input.conversation,
-      phoneNumberId: input.number.id,
-      participants,
-      ourNumber,
-      match,
-      lastMessageAt: activity,
-    });
-    return { skipped: true, partial: false, messages: 0, matched: Boolean(match.clientId), phase: null as "messages" | "calls" | null, itemPageToken: null as string | null };
+    return { skipped: true, partial: false, messages: 0, matched: false, phase: null as "messages" | "calls" | null, itemPageToken: null as string | null };
   }
+
+  const resolved = await input.contactCache.forParticipants(participants, input.index, input.fetchImpl, input.limiter, input.outOfTime);
+  if (resolved.partial) {
+    return { skipped: false, partial: true, messages: 0, matched: false, phase: "messages" as const, itemPageToken: null };
+  }
+  const match = matchQuoParticipants(participants, resolved.contacts, input.index);
 
   let phase: "messages" | "calls" = input.resume?.phase === "calls" ? "calls" : "messages";
   let itemPageToken = input.resume?.conversationId === input.conversation.id ? input.resume.itemPageToken : null;
@@ -516,31 +493,38 @@ async function loadMatchIndex(): Promise<QuoMatchIndex> {
   return { clientIdByPhone, clientIdByEmail, clientIdsByDomain, clientIdByName };
 }
 
-async function loadContacts(
-  fetchImpl: typeof fetch,
-  limiter: QuoRateLimiter,
-  outOfTime: () => boolean,
-  checkpoint: Checkpoint,
-) {
-  const stored = [...checkpoint.contacts];
-  const map = new Map<string, QuoContactInfo>();
-  for (const contact of stored) map.set(contact.phone, { emails: contact.emails, company: contact.company });
-  let pageToken = checkpoint.contactPageToken;
-  for (;;) {
-    if (outOfTime()) return { map, stored, pageToken, stopped: true };
-    const page = await listQuoContacts({ pageToken }, fetchImpl, limiter);
-    for (const row of page.items) {
-      const contact = parseQuoContact(row);
-      for (const phone of contact.phones) {
-        const key = normalizePhone(phone);
-        if (!key || map.has(key)) continue;
-        const info = { emails: contact.emails, company: contact.company };
-        map.set(key, info);
-        stored.push({ phone: key, ...info });
-      }
+class QuoContactCache {
+  private hits = new Map<string, QuoContactInfo | null>();
+  private mode: "unknown" | "v1" | "versioned" | "off" = "unknown";
+
+  async forParticipants(
+    participants: string[],
+    index: QuoMatchIndex,
+    fetchImpl: typeof fetch,
+    limiter: QuoRateLimiter,
+    outOfTime: () => boolean,
+  ) {
+    const contacts = new Map<string, QuoContactInfo>();
+    if (participants.some((phone) => index.clientIdByPhone.has(phone))) return { contacts, partial: false };
+    for (const phone of participants) {
+      if (outOfTime()) return { contacts, partial: true };
+      const info = await this.lookup(phone, fetchImpl, limiter);
+      if (info) contacts.set(phone, info);
     }
-    if (!page.nextPageToken) return { map, stored, pageToken: null, stopped: false };
-    pageToken = page.nextPageToken;
+    return { contacts, partial: false };
+  }
+
+  private async lookup(phone: string, fetchImpl: typeof fetch, limiter: QuoRateLimiter) {
+    if (this.hits.has(phone)) return this.hits.get(phone) ?? null;
+    if (this.mode === "off") {
+      this.hits.set(phone, null);
+      return null;
+    }
+    const found = await searchQuoContactByPhone(phone, fetchImpl, limiter, this.mode);
+    if (found.mode === "unsupported") this.mode = "off";
+    else this.mode = found.mode;
+    this.hits.set(phone, found.contact);
+    return found.contact;
   }
 }
 
@@ -567,22 +551,11 @@ function readCheckpoint(metadata: Prisma.JsonValue | null | undefined): Checkpoi
     conversationId: null,
     phase: null,
     itemPageToken: null,
-    contactPageToken: null,
-    contacts: [],
   };
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return blank;
   const row = metadata as Record<string, unknown>;
   const phoneIndex = typeof row.phoneIndex === "number" && row.phoneIndex >= 0 ? Math.floor(row.phoneIndex) : 0;
   const phase = row.phase === "messages" || row.phase === "calls" ? row.phase : null;
-  const contacts = Array.isArray(row.contacts)
-    ? row.contacts.flatMap((item) => {
-        if (!item || typeof item !== "object") return [];
-        const contact = item as { phone?: unknown; emails?: unknown; company?: unknown };
-        if (typeof contact.phone !== "string") return [];
-        const emails = Array.isArray(contact.emails) ? contact.emails.filter((email): email is string => typeof email === "string") : [];
-        return [{ phone: contact.phone, emails, company: typeof contact.company === "string" ? contact.company : null }];
-      })
-    : [];
   return {
     phoneIndex,
     pageToken: typeof row.pageToken === "string" ? row.pageToken : null,
@@ -590,13 +563,11 @@ function readCheckpoint(metadata: Prisma.JsonValue | null | undefined): Checkpoi
     conversationId: typeof row.conversationId === "string" ? row.conversationId : null,
     phase,
     itemPageToken: typeof row.itemPageToken === "string" ? row.itemPageToken : null,
-    contactPageToken: typeof row.contactPageToken === "string" ? row.contactPageToken : null,
-    contacts,
   };
 }
 
 function checkpointLabel(checkpoint: Checkpoint) {
-  if (!checkpoint.pageToken && !checkpoint.conversationId && !checkpoint.contactPageToken && checkpoint.phoneIndex === 0) {
+  if (!checkpoint.pageToken && !checkpoint.conversationId && checkpoint.phoneIndex === 0) {
     return null;
   }
   return `phone:${checkpoint.phoneIndex}:page:${checkpoint.pageToken ?? "start"}`;
