@@ -28,6 +28,7 @@ model Client {
   phones   ClientPhone[]
   contacts ClientContact[]
   outbound OutboundMessage[]
+  taskRequests TaskRequest[]
 
   @@index([squad])
   @@map("clients")
@@ -146,6 +147,7 @@ model Thread {
   drafts   Draft[]
   outbound OutboundMessage[]
   reads    ThreadRead[]
+  taskRequests TaskRequest[]
 
   @@unique([platform, externalId])
   @@index([clientId, lastActivityAt])
@@ -269,6 +271,7 @@ model OutboundMessage {
 
   thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
   client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  taskRequest TaskRequest?
 
   @@index([status, approvedAt])
   @@index([clientId, createdAt])
@@ -286,4 +289,45 @@ model ThreadRead {
   @@unique([userEmail, threadId])
   @@index([threadId])
   @@map("thread_reads")
+}
+
+model TaskRequest {
+  id                String    @id @default(cuid())
+  threadId          String    @map("thread_id")
+  clientId          String    @map("client_id")
+  requestedBy       String    @map("requested_by")
+  status            String    @default("requested")
+  title             String?
+  description       String?   @db.Text
+  deliverables      Json?
+  dueDate           DateTime? @map("due_date")
+  priority          String?
+  assigneeType      String?   @map("assignee_type")
+  assigneeName      String?   @map("assignee_name")
+  assigneeEmail     String?   @map("assignee_email")
+  botId             String?   @map("bot_id")
+  clickupListName   String?   @map("clickup_list_name")
+  clickupListId     String?   @map("clickup_list_id")
+  links             Json?
+  attachments       Json?
+  notesForAm        String?   @map("notes_for_am") @db.Text
+  sources           Json?
+  outboundId        String?   @unique @map("outbound_id")
+  clickupTaskId     String?   @map("clickup_task_id")
+  clickupUrl        String?   @map("clickup_url")
+  error             String?   @db.Text
+  approvedByEmail   String?   @map("approved_by")
+  approvedAt        DateTime? @map("approved_at")
+  draftingStartedAt DateTime? @map("drafting_started_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  thread   Thread            @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  client   Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  outbound OutboundMessage?  @relation(fields: [outboundId], references: [id], onDelete: SetNull)
+
+  @@index([status, updatedAt])
+  @@index([threadId])
+  @@index([clientId])
+  @@map("task_requests")
 }

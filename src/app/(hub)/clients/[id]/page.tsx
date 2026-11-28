@@ -1,11 +1,13 @@
 import { Composer } from "@/components/composer";
 import { HubFrame } from "@/components/hub-frame";
+import { TaskPanel, type TaskCard } from "@/components/task-panel";
 import { Timeline } from "@/components/timeline";
 import { formatPair } from "@/lib/format";
 import { scopeFromViewer } from "@/lib/access";
 import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
 import { clearStaleDrafting } from "@/lib/bot/drafts";
+import { clearStaleTaskDrafting } from "@/lib/tasks/requests";
 import { getClientPage, markThreadsRead } from "@/lib/queries";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -26,10 +28,11 @@ export default async function ClientPage({ params }: Params) {
   const { id } = await params;
   const scope = scopeFromViewer(viewer);
   await clearStaleDrafting();
+  await clearStaleTaskDrafting();
   const page = await getClientPage(id, scope);
   if (!page) notFound();
   await markThreadsRead(viewer.email, id, viewer.amId);
-  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, replyAliases } = page;
+  const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
   const outboundWhen = formatPair(lastOutbound?.sentAt);
 
@@ -62,6 +65,15 @@ export default async function ClientPage({ params }: Params) {
         </div>
 
         <div className="mt-6">
+          <TaskPanel
+            clientId={client.id}
+            threads={missiveThreads.map((thread) => ({
+              id: thread.id,
+              subject: thread.subject || "Untitled thread",
+              platform: thread.platform,
+            }))}
+            requests={taskRequests.map(toTaskCard)}
+          />
           <Composer
             clientId={client.id}
             aliases={replyAliases}
@@ -114,6 +126,66 @@ export default async function ClientPage({ params }: Params) {
       </div>
     </HubFrame>
   );
+}
+
+function toTaskCard(request: {
+  id: string;
+  threadId: string;
+  status: string;
+  title: string | null;
+  description: string | null;
+  deliverables: unknown;
+  dueDate: Date | null;
+  priority: string | null;
+  assigneeType: string | null;
+  assigneeName: string | null;
+  assigneeEmail: string | null;
+  botId: string | null;
+  clickupListName: string | null;
+  clickupListId: string | null;
+  links: unknown;
+  attachments: unknown;
+  notesForAm: string | null;
+  sources: unknown;
+  clickupUrl: string | null;
+  error: string | null;
+  outbound: { body: string; subject: string | null; fromAddress: string; toAddress: string; channel: string } | null;
+}): TaskCard {
+  return {
+    id: request.id,
+    threadId: request.threadId,
+    status: request.status,
+    title: request.title,
+    description: request.description,
+    deliverables: asStrings(request.deliverables),
+    dueDate: request.dueDate ? request.dueDate.toISOString().slice(0, 10) : null,
+    priority: request.priority,
+    assigneeType: request.assigneeType,
+    assigneeName: request.assigneeName,
+    assigneeEmail: request.assigneeEmail,
+    botId: request.botId,
+    clickupListName: request.clickupListName,
+    clickupListId: request.clickupListId,
+    links: asObjects(request.links),
+    attachments: asObjects(request.attachments),
+    notesForAm: request.notesForAm,
+    sources: asObjects(request.sources),
+    clickupUrl: request.clickupUrl,
+    error: request.error,
+    replyBody: request.outbound?.body ?? null,
+    replySubject: request.outbound?.subject ?? null,
+    replyFrom: request.outbound?.fromAddress ?? null,
+    replyTo: request.outbound?.toAddress ?? null,
+    replyChannel: request.outbound?.channel ?? null,
+  };
+}
+
+function asStrings(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function asObjects<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value.filter((item): item is T => Boolean(item) && typeof item === "object") : [];
 }
 
 function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {

@@ -79,6 +79,12 @@ async function unreadThreadCounts(userEmail: string, scope: AccessScope) {
             AND o.status = 'draft'
             AND o.created_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
         )
+        OR EXISTS (
+          SELECT 1 FROM task_requests tr
+          WHERE tr.thread_id = t.id
+            AND tr.status = 'ready'
+            AND tr.updated_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+        )
       )
     GROUP BY t.client_id
   `;
@@ -203,7 +209,7 @@ export async function getClientPage(id: string, scope: AccessScope) {
   });
   if (!client) return null;
 
-  const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, aliasRows] = await Promise.all([
+  const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, aliasRows] = await Promise.all([
     prisma.message.findMany({
       where: { clientId: id, thread: { OR: [{ classification: null }, { classification: "client" }] } },
       orderBy: { sentAt: "desc" },
@@ -236,6 +242,12 @@ export async function getClientPage(id: string, scope: AccessScope) {
       take: 30,
       include: { thread: true },
     }),
+    prisma.taskRequest.findMany({
+      where: { clientId: id },
+      orderBy: { updatedAt: "desc" },
+      take: 20,
+      include: { outbound: true },
+    }),
     prisma.thread.findMany({
       where: { clientId: id, replyFromAddress: { not: null } },
       select: { replyFromAddress: true },
@@ -244,7 +256,7 @@ export async function getClientPage(id: string, scope: AccessScope) {
   ]);
 
   const replyAliases = [...new Set(aliasRows.flatMap((row) => (row.replyFromAddress ? [row.replyFromAddress] : [])))].sort();
-  return { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, replyAliases };
+  return { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, replyAliases };
 }
 
 export async function searchMessages(query: string, scope: AccessScope) {
