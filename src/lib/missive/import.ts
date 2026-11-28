@@ -14,6 +14,7 @@ import {
   messageTimestamp,
   missiveDirection,
 } from "@/lib/missive/map";
+import { classifyThread } from "@/lib/classify";
 import type { MissiveConversation, MissiveMessage } from "@/lib/missive/types";
 
 export async function loadMissiveContext() {
@@ -120,7 +121,32 @@ export async function importMissiveConversation(
     });
   }
 
-  return { matched: Boolean(match), messages: imported, clientId: match?.client.id ?? null };
+  const existing = await prisma.thread.findUnique({
+    where: { platform_externalId: { platform: "missive", externalId: conversation.id } },
+    select: { id: true, clientId: true, classificationLocked: true, classification: true },
+  });
+  const clientId = match?.client.id ?? existing?.clientId ?? null;
+  let classification = existing?.classification ?? null;
+  if (existing && !existing.classificationLocked) {
+    const [domains, contacts] = await Promise.all([
+      prisma.clientDomain.findMany({ select: { domain: true } }),
+      prisma.clientContact.findMany({ select: { email: true } }),
+    ]);
+    const decision = classifyThread({
+      clientId,
+      emails,
+      clientDomains: domains.map((row) => row.domain),
+      contactEmails: contacts.map((row) => row.email),
+      subject: conversation.subject || conversation.latest_message_subject,
+      preview: messages.map((message) => message.preview || message.subject || "").join("\n"),
+    });
+    classification = decision.classification;
+    await prisma.thread.update({
+      where: { id: existing.id },
+      data: { clientId, classification: decision.classification, classificationReason: decision.reason },
+    });
+  }
+  return { matched: Boolean(match) || Boolean(clientId), messages: imported, clientId, classification };
 }
 
 async function rememberLabel(match: MatchResult) {

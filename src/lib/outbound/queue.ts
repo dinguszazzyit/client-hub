@@ -11,6 +11,7 @@ export async function queueOutbound(input: {
   body: string;
   subject?: string;
   fromAddress?: string;
+  outboundId?: string;
   action: "draft" | "approve";
 }) {
   if (input.viewer.kind === "anonymous" || input.viewer.kind === "unassigned") {
@@ -39,6 +40,26 @@ export async function queueOutbound(input: {
   if (!prepared.ok) return prepared;
 
   const approved = input.action === "approve";
+  if (input.outboundId) {
+    const existing = await prisma.outboundMessage.findFirst({
+      where: { id: input.outboundId, clientId: input.clientId, threadId: thread.id, status: "draft" },
+    });
+    if (!existing) return { ok: false as const, status: 404, error: "Draft not found" };
+    const row = await prisma.outboundMessage.update({
+      where: { id: existing.id },
+      data: {
+        body: input.body,
+        subject: input.subject?.trim() || existing.subject,
+        status: approved ? "approved" : "draft",
+        approvedByEmail: approved ? input.viewer.email : null,
+        approvedAt: approved ? new Date() : null,
+      },
+    });
+    if (approved) {
+      await prisma.thread.update({ where: { id: thread.id }, data: { draftStatus: null, draftingStartedAt: null } });
+    }
+    return { ok: true as const, status: 200, id: row.id, outboundStatus: row.status, channel };
+  }
   const row = await prisma.outboundMessage.create({
     data: {
       threadId: thread.id,
@@ -88,4 +109,25 @@ function prepareEnvelope(
     return { ok: true, fromAddress: from, toAddress: inbound.senderAddress };
   }
   return { ok: true, fromAddress: (requestedFrom || "unassigned").trim(), toAddress: "client" };
+}
+
+export async function discardOutbound(input: { viewer: Viewer; clientId: string; threadId: string; outboundId: string }) {
+  if (input.viewer.kind !== "am" && input.viewer.kind !== "admin") {
+    return { ok: false as const, status: 403, error: "Ask an admin to assign you to a client." };
+  }
+  if (!canApproveClient(input.viewer, input.clientId)) {
+    return { ok: false as const, status: 403, error: "You can only discard drafts for clients assigned to you." };
+  }
+  const existing = await prisma.outboundMessage.findFirst({
+    where: { id: input.outboundId, clientId: input.clientId, threadId: input.threadId, status: "draft" },
+  });
+  if (!existing) return { ok: false as const, status: 404, error: "Draft not found" };
+  await prisma.outboundMessage.delete({ where: { id: existing.id } });
+  const remaining = await prisma.outboundMessage.count({
+    where: { threadId: input.threadId, source: "bot", status: "draft" },
+  });
+  if (remaining === 0) {
+    await prisma.thread.update({ where: { id: input.threadId }, data: { draftStatus: null, draftingStartedAt: null } });
+  }
+  return { ok: true as const, status: 200 };
 }

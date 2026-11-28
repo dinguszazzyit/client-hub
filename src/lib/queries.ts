@@ -5,7 +5,7 @@ import { channelTokens, type SidebarClient } from "@/lib/filters";
 
 export async function loadSidebar(userEmail: string, scope: AccessScope): Promise<SidebarClient[]> {
   const scoped = clientIdWhere(scope);
-  const [clients, replyCounts, inboundMax, reads] = await Promise.all([
+  const [clients, replyCounts, unreadRows, messageCounts] = await Promise.all([
     prisma.client.findMany({
       where: clientWhere(scope),
       include: {
@@ -16,24 +16,22 @@ export async function loadSidebar(userEmail: string, scope: AccessScope): Promis
     }),
     prisma.thread.groupBy({
       by: ["clientId"],
-      where: { needsReply: true, status: "open", ...scoped },
+      where: { needsReply: true, status: "open", OR: [{ classification: null }, { classification: "client" }], ...scoped },
       _count: { _all: true },
     }),
+    unreadThreadCounts(userEmail, scope),
     prisma.message.groupBy({
       by: ["clientId"],
-      where: { direction: "inbound", ...scoped },
-      _max: { sentAt: true },
+      where: scoped,
+      _count: { _all: true },
     }),
-    prisma.readState.findMany({ where: { userEmail } }),
   ]);
 
   const replies = new Map(replyCounts.map((row) => [row.clientId, row._count._all]));
-  const inbound = new Map(inboundMax.map((row) => [row.clientId, row._max.sentAt]));
-  const readAt = new Map(reads.map((row) => [row.clientId, row.lastReadAt]));
+  const unreadCounts = new Map(unreadRows.map((row) => [row.clientId, row.count]));
+  const messagesByClient = new Map(messageCounts.map((row) => [row.clientId, row._count._all]));
 
   return clients.map((client) => {
-    const latestInbound = inbound.get(client.id) ?? null;
-    const lastRead = readAt.get(client.id) ?? null;
     const names = [
       ...client.channels.map((channel) => channel.name || ""),
       ...channelTokens(client.preferredChannel),
@@ -47,9 +45,55 @@ export async function loadSidebar(userEmail: string, scope: AccessScope): Promis
       ams: client.ams.map((link) => ({ id: link.am.id, name: link.am.name })),
       channelNames: [...new Set(names)],
       needsReply: replies.get(client.id) ?? 0,
-      unread: Boolean(latestInbound && (!lastRead || latestInbound > lastRead)),
+      unreadCount: unreadCounts.get(client.id) ?? 0,
+      unread: (unreadCounts.get(client.id) ?? 0) > 0,
+      hasMessages: (messagesByClient.get(client.id) ?? 0) > 0,
     };
   });
+}
+
+async function unreadThreadCounts(userEmail: string, scope: AccessScope) {
+  if (scope.kind === "none" || (scope.kind === "clients" && scope.ids.length === 0)) return [];
+  const scopeSql =
+    scope.kind === "clients"
+      ? Prisma.sql`AND t.client_id IN (${Prisma.join(scope.ids)})`
+      : Prisma.empty;
+  return prisma.$queryRaw<{ clientId: string; count: number }[]>`
+    SELECT t.client_id AS "clientId", COUNT(*)::int AS count
+    FROM threads t
+    LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.user_email = ${userEmail}
+    WHERE t.client_id IS NOT NULL
+      AND COALESCE(t.classification, 'client') = 'client'
+      ${scopeSql}
+      AND (
+        EXISTS (
+          SELECT 1 FROM messages m
+          WHERE m.thread_id = t.id
+            AND m.direction = 'inbound'
+            AND m.sent_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+        )
+        OR EXISTS (
+          SELECT 1 FROM outbound_messages o
+          WHERE o.thread_id = t.id
+            AND o.source = 'bot'
+            AND o.status = 'draft'
+            AND o.created_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+        )
+      )
+    GROUP BY t.client_id
+  `;
+}
+
+export async function markThreadsRead(userEmail: string, clientId: string, amId?: string | null) {
+  const threads = await prisma.thread.findMany({ where: { clientId }, select: { id: true } });
+  const now = new Date();
+  for (const thread of threads) {
+    await prisma.threadRead.upsert({
+      where: { userEmail_threadId: { userEmail, threadId: thread.id } },
+      create: { userEmail, threadId: thread.id, amId: amId ?? null, lastReadAt: now },
+      update: { lastReadAt: now, amId: amId ?? null },
+    });
+  }
 }
 
 export async function markClientRead(userEmail: string, clientId: string) {
@@ -72,9 +116,9 @@ export async function getDashboard(scope: AccessScope) {
   const [clientCount, messageCount, awaitingCount, awaiting, byClient, byAm, sampleCount] = await Promise.all([
     prisma.client.count({ where: { status: "active", ...clients } }),
     prisma.message.count({ where: { sentAt: { gte: since }, ...scoped } }),
-    prisma.thread.count({ where: { needsReply: true, status: "open", ...scoped } }),
+    prisma.thread.count({ where: { needsReply: true, status: "open", OR: [{ classification: null }, { classification: "client" }], ...scoped } }),
     prisma.thread.findMany({
-      where: { needsReply: true, status: "open", ...scoped },
+      where: { needsReply: true, status: "open", OR: [{ classification: null }, { classification: "client" }], ...scoped },
       orderBy: { lastInboundAt: "asc" },
       include: { client: true, assignee: true },
       take: 12,
@@ -161,7 +205,7 @@ export async function getClientPage(id: string, scope: AccessScope) {
 
   const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, aliasRows] = await Promise.all([
     prisma.message.findMany({
-      where: { clientId: id },
+      where: { clientId: id, thread: { OR: [{ classification: null }, { classification: "client" }] } },
       orderBy: { sentAt: "desc" },
       take: 300,
       include: { thread: true },
@@ -209,6 +253,7 @@ export async function searchMessages(query: string, scope: AccessScope) {
   return prisma.message.findMany({
     where: {
       ...clientIdWhere(scope),
+      thread: { OR: [{ classification: null }, { classification: "client" }] },
       OR: [
         { bodyText: { contains: q, mode: "insensitive" } },
         { subject: { contains: q, mode: "insensitive" } },

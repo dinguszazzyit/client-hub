@@ -13,6 +13,7 @@ import {
 } from "@/lib/missive/checkpoint";
 import { createMissiveClient, MissiveApiError } from "@/lib/missive/client";
 import { importMissiveConversation, loadMissiveContext } from "@/lib/missive/import";
+import { writeBackIngest } from "@/lib/missive/writeback";
 import { listConversationMessages, mailboxFiltersFromEnv } from "@/lib/missive/paginate";
 import { clampConversationLimit } from "@/lib/missive/rate-limit";
 import type { MissiveConversation, MissiveHttp, MissiveMessage } from "@/lib/missive/types";
@@ -231,7 +232,7 @@ export async function syncMissive(opts: {
   }
 }
 
-async function importConversation(
+export async function importConversation(
   client: MissiveHttp,
   conversation: MissiveConversation,
   ctx: Awaited<ReturnType<typeof loadMissiveContext>>,
@@ -266,6 +267,9 @@ async function importConversation(
   }
 
   const imported = await importMissiveConversation(conversation, hydrated.messages, ctx);
+  if (imported.classification === "client") {
+    await writeBackIngest(conversation, imported.clientId, client);
+  }
   await prisma.thread.update({
     where: { platform_externalId: { platform: "missive", externalId: conversation.id } },
     data: { lastMessageAt: new Date(conversation.last_activity_at * 1000) },

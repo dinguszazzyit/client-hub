@@ -194,6 +194,9 @@ describe("resumable Missive sync", () => {
       async post() {
         throw new Error("drafts are not part of sync");
       },
+      async patch() {
+        return {};
+      },
     };
 
     const first = await syncMissive({ mode: "incremental", now, client, budgetMs: 60_000, clock: () => 0 });
@@ -273,6 +276,9 @@ function clientFor(
     },
     async post() {
       throw new Error("drafts are not part of sync");
+    },
+    async patch() {
+      return {};
     },
   };
 }

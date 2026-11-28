@@ -5,7 +5,8 @@ import { formatPair } from "@/lib/format";
 import { scopeFromViewer } from "@/lib/access";
 import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
-import { getClientPage, markClientRead } from "@/lib/queries";
+import { clearStaleDrafting } from "@/lib/bot/drafts";
+import { getClientPage, markThreadsRead } from "@/lib/queries";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
@@ -24,9 +25,10 @@ export default async function ClientPage({ params }: Params) {
   if (viewer.kind === "unassigned") return <HubFrame />;
   const { id } = await params;
   const scope = scopeFromViewer(viewer);
+  await clearStaleDrafting();
   const page = await getClientPage(id, scope);
   if (!page) notFound();
-  await markClientRead(viewer.email, id);
+  await markThreadsRead(viewer.email, id, viewer.amId);
   const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
   const outboundWhen = formatPair(lastOutbound?.sentAt);
@@ -70,7 +72,20 @@ export default async function ClientPage({ params }: Params) {
               platform: thread.platform,
               replyFromAddress: thread.replyFromAddress,
               quoPhoneNumberId: thread.quoPhoneNumberId,
+              draftStatus: thread.draftStatus,
+              draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
             }))}
+            botDrafts={outbound
+              .filter((item) => item.source === "bot" && item.status === "draft")
+              .map((item) => ({
+                id: item.id,
+                threadId: item.threadId,
+                body: item.body,
+                subject: item.subject,
+                fromAddress: item.fromAddress,
+                notesForAm: item.notesForAm,
+                sources: Array.isArray(item.sources) ? (item.sources as { title?: string; url?: string }[]) : [],
+              }))}
           />
         </div>
 

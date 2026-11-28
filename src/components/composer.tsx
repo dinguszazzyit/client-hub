@@ -12,6 +12,18 @@ type ThreadOption = {
   platform: string;
   replyFromAddress: string | null;
   quoPhoneNumberId: string | null;
+  draftStatus: string | null;
+  draftingStartedAt: string | null;
+};
+
+type BotDraft = {
+  id: string;
+  threadId: string;
+  body: string;
+  subject: string | null;
+  fromAddress: string;
+  notesForAm: string | null;
+  sources: { title?: string; url?: string }[];
 };
 
 export function Composer({
@@ -19,11 +31,13 @@ export function Composer({
   threads,
   aliases,
   fallbackAddress,
+  botDrafts = [],
 }: {
   clientId: string;
   threads: ThreadOption[];
   aliases: string[];
   fallbackAddress: string | null;
+  botDrafts?: BotDraft[];
 }) {
   const router = useRouter();
   const missive = threads.filter((thread) => channelForPlatform(thread.platform));
@@ -36,6 +50,11 @@ export function Composer({
   const [message, setMessage] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const selected = missive.find((thread) => thread.id === threadId) ?? null;
+  const botDraft = botDrafts.find((draft) => draft.threadId === threadId) ?? null;
+  const drafting =
+    selected?.draftStatus === "drafting" &&
+    selected.draftingStartedAt &&
+    Date.now() - new Date(selected.draftingStartedAt).getTime() < 15 * 60 * 1000;
   const channel = selected ? channelForPlatform(selected.platform) : null;
   const fromOptions = optionsFor(selected, aliases, fallbackAddress);
   const blocked = (channel === "missive_email" && !fromAddress) || (channel === "quo_sms" && !selected?.quoPhoneNumberId);
@@ -52,6 +71,9 @@ export function Composer({
     const thread = missive.find((item) => item.id === id) ?? null;
     setThreadId(id);
     setFromAddress(defaultFrom(thread, fallbackAddress));
+    const draft = botDrafts.find((item) => item.threadId === id);
+    setBody(draft?.body ?? "");
+    setSubject(draft?.subject ?? "");
     setState("idle");
     setMessage("");
   }
@@ -75,6 +97,7 @@ export function Composer({
         body,
         action,
         ...(fromAddress ? { fromAddress } : {}),
+        ...(botDraft ? { outboundId: botDraft.id } : {}),
         ...(subject.trim() ? { subject: subject.trim() } : {}),
       }),
     });
@@ -86,7 +109,7 @@ export function Composer({
       return;
     }
     setState("done");
-    setMessage(action === "approve" ? "Approved. The send worker will deliver it. Nothing is sent from this page." : "Draft saved. It will not send until you confirm.");
+    setMessage(action === "approve" ? "Approved. It will send on the next sync." : "Draft saved. It will not send until you confirm Send.");
     setBody("");
     router.refresh();
   }
@@ -95,6 +118,8 @@ export function Composer({
     <section className="rounded-2xl border border-line bg-card p-4 shadow-card">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-display text-xl text-ink">Reply</h2>
+        {drafting ? <span className="rounded-full bg-[#f8efdc] px-2 py-0.5 text-xs text-[#8a5a16]">Drafting…</span> : null}
+        {botDraft ? <span className="rounded-full bg-[#e5f2ef] px-2 py-0.5 text-xs text-moss">Draft ready</span> : null}
         <p className="text-xs text-[#6f675e]">Save a draft, or confirm a send. Delivery happens only after approval, from the cron worker.</p>
       </div>
       {blocked ? (
@@ -162,6 +187,22 @@ export function Composer({
             className="mt-1 w-full resize-y rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink outline-none focus:border-brass"
           />
         </label>
+        {botDraft?.notesForAm ? <p className="rounded-xl bg-[#f8efdc] px-3 py-2 text-sm text-[#6a4b16]">Note for you: {botDraft.notesForAm}</p> : null}
+        {botDraft && botDraft.sources.length > 0 ? (
+          <ul className="text-xs text-[#6f675e]">
+            {botDraft.sources.map((source) => (
+              <li key={source.url || source.title}>
+                {source.url ? (
+                  <a href={source.url} className="underline" target="_blank" rel="noreferrer">
+                    {source.title || source.url}
+                  </a>
+                ) : (
+                  source.title
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {confirming ? (
           <div className="rounded-xl border border-[#ead7b0] bg-[#f8efdc] px-3 py-3 text-sm text-[#6a4b16]">
             <p>Send this message to the client? A signed-in D&amp;Z account manager has to approve it, and the worker delivers it.</p>
@@ -176,6 +217,23 @@ export function Composer({
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-3">
+          {botDraft ? (
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/outbound", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ action: "discard", clientId, threadId, outboundId: botDraft.id, body: botDraft.body }),
+                });
+                setBody("");
+                router.refresh();
+              }}
+              className="rounded-full border border-line px-4 py-2 text-sm"
+            >
+              Discard
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => submit("draft")}

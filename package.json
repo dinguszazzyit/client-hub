@@ -15,6 +15,8 @@
     "db:setup": "prisma migrate deploy && tsx prisma/seed.ts",
     "missive:backfill": "tsx scripts/backfill-missive.ts",
     "missive:sync": "tsx scripts/sync-missive.ts",
+    "missive:register-webhook": "tsx scripts/register-missive-webhook.ts",
+    "classify:threads": "tsx scripts/classify-threads.ts",
     "postinstall": "prisma generate"
   },
   "prisma": {
