@@ -95,6 +95,7 @@ model Thread {
   lastInboundAt  DateTime? @map("last_inbound_at")
   lastOutboundAt DateTime? @map("last_outbound_at")
   lastActivityAt DateTime? @map("last_activity_at")
+  lastMessageAt  DateTime? @map("last_message_at")
   assigneeAmId     String?   @map("assignee_am_id")
   replyFromAddress String?   @map("reply_from_address")
   sourceUrl        String?   @map("source_url")
@@ -194,11 +195,13 @@ model ReadState {
 }
 
 model SyncState {
-  id        String    @id
-  cursor    DateTime?
-  lockedAt  DateTime? @map("locked_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
-  metadata  Json?
+  id               String    @id
+  cursor           DateTime?
+  backfillUntil    DateTime? @map("backfill_until")
+  backfillComplete Boolean   @default(false) @map("backfill_complete")
+  lockedAt         DateTime? @map("locked_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  metadata         Json?
 
   @@map("sync_state")
 }
