@@ -14,7 +14,7 @@ export type QuoPage = {
 
 export async function quoFetch<T>(
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: unknown; headers?: Record<string, string> },
   fetchImpl: typeof fetch = fetch,
   limiter: QuoRateLimiter = defaultLimiter,
 ): Promise<T> {
@@ -27,9 +27,11 @@ export async function quoFetch<T>(
       headers: {
         Authorization: key,
         Accept: "application/json",
+        ...init?.headers,
         ...(init?.body ? { "Content-Type": "application/json" } : {}),
       },
       body: init?.body ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.timeout(20_000),
     });
     const text = await response.text();
     if (response.status === 429 && attempt < 3) {
@@ -128,15 +130,64 @@ export async function listQuoCallPage(
   return readQuoPage(json);
 }
 
-export async function listQuoContacts(
-  input: { pageToken?: string | null; maxResults?: number } = {},
+export type QuoContactLookup = {
+  contact: { emails: string[]; company: string | null } | null;
+  mode: "v1" | "versioned" | "unsupported";
+};
+
+/** One contact for one E.164 number. Never lists the contact book. */
+export async function searchQuoContactByPhone(
+  phone: string,
   fetchImpl?: typeof fetch,
   limiter?: QuoRateLimiter,
-) {
-  const params = new URLSearchParams({ maxResults: String(input.maxResults ?? 50) });
-  if (input.pageToken) params.set("pageToken", input.pageToken);
-  const json = await quoFetch<unknown>(`/v1/contacts?${params.toString()}`, undefined, fetchImpl, limiter);
-  return readQuoPage(json);
+  mode: "unknown" | "v1" | "versioned" | "off" = "unknown",
+): Promise<QuoContactLookup> {
+  if (mode === "off") return { contact: null, mode: "unsupported" };
+  const params = new URLSearchParams({ phoneNumber: phone });
+  if (mode !== "versioned") {
+    try {
+      const json = await quoFetch<unknown>(`/v1/contacts/search?${params.toString()}`, undefined, fetchImpl, limiter);
+      return { contact: firstContact(json), mode: "v1" };
+    } catch (error) {
+      if (mode === "v1" || !quoEndpointMissing(error)) throw error;
+    }
+  }
+  try {
+    const json = await quoFetch<unknown>(
+      `/contacts/search?${params.toString()}`,
+      { headers: { "Quo-Api-Version": "2026-03-30" } },
+      fetchImpl,
+      limiter,
+    );
+    return { contact: firstContact(json), mode: "versioned" };
+  } catch (error) {
+    if (quoEndpointMissing(error)) return { contact: null, mode: "unsupported" };
+    throw error;
+  }
+}
+
+function firstContact(json: unknown) {
+  const row = unwrapList(json)[0];
+  return row ? contactInfoFromRow(row) : null;
+}
+
+export function contactInfoFromRow(row: Record<string, unknown>) {
+  const parsed = parseQuoContact(row);
+  const emails = [...parsed.emails];
+  if (Array.isArray(row.properties)) {
+    for (const prop of row.properties) {
+      if (!prop || typeof prop !== "object") continue;
+      const type = String((prop as { type?: unknown }).type || "");
+      const value = (prop as { value?: unknown }).value;
+      if (typeof value === "string" && /email/i.test(type)) emails.push(value.trim());
+    }
+  }
+  return { emails, company: parsed.company };
+}
+
+function quoEndpointMissing(error: unknown) {
+  const message = error instanceof Error ? error.message : "";
+  return /Quo API (400|404|405)/.test(message);
 }
 
 export function parseQuoContact(row: Record<string, unknown>) {

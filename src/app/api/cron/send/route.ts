@@ -1,5 +1,4 @@
 import { sendApprovedOutbound } from "@/lib/outbound/send";
-import { syncQuo } from "@/lib/quo/sync";
 import { bearerMatches } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -13,8 +12,8 @@ async function run(request: Request) {
     bearerMatches(request.headers.get("authorization"), secret) ||
     bearerMatches(alt ? `Bearer ${alt}` : null, secret);
   if (!authorized) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  const [outbound, quo] = await Promise.all([sendApprovedOutbound(), syncQuo()]);
-  return Response.json({ ok: true, outbound, quo });
+  const outbound = await sendApprovedOutbound();
+  return Response.json({ ok: true, outbound });
 }
 
 export const GET = run;
