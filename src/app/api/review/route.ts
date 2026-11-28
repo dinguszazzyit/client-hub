@@ -1,4 +1,5 @@
 import { getViewer } from "@/lib/viewer";
+import { markThreadAsClient } from "@/lib/quo/assign";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 
@@ -29,25 +30,11 @@ export async function POST(request: Request) {
     return Response.json({ ok: true });
   }
   if (!parsed.data.clientId) return Response.json({ error: "clientId is required" }, { status: 400 });
-  await prisma.thread.update({
-    where: { id: thread.id },
-    data: {
-      clientId: parsed.data.clientId,
-      classification: "client",
-      classificationReason: "marked by admin",
-      classificationLocked: true,
-    },
+  const marked = await markThreadAsClient({
+    threadId: thread.id,
+    clientId: parsed.data.clientId,
+    addDomain: parsed.data.addDomain,
   });
-  if (parsed.data.addDomain) {
-    const sender = thread.messages.find((message) => message.direction === "inbound" && message.senderAddress)?.senderAddress;
-    const domain = sender?.split("@")[1]?.toLowerCase();
-    if (domain) {
-      await prisma.clientDomain.upsert({
-        where: { clientId_domain: { clientId: parsed.data.clientId, domain } },
-        create: { clientId: parsed.data.clientId, domain },
-        update: {},
-      });
-    }
-  }
-  return Response.json({ ok: true });
+  if (!marked.ok) return Response.json({ error: marked.error }, { status: marked.status });
+  return Response.json({ ok: true, phones: marked.phones });
 }
