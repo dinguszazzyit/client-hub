@@ -25,6 +25,8 @@ model Client {
   messages Message[]
   drafts   Draft[]
   reads    ReadState[]
+  phones   ClientPhone[]
+  outbound OutboundMessage[]
 
   @@index([squad])
   @@map("clients")
@@ -46,6 +48,7 @@ model Am {
   id            String   @id @default(cuid())
   name          String
   email         String   @unique
+  role          String   @default("am")
   missiveUserId String?  @map("missive_user_id")
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
@@ -54,6 +57,19 @@ model Am {
   threads Thread[]
 
   @@map("ams")
+}
+
+model ClientPhone {
+  id        String   @id @default(cuid())
+  clientId  String   @map("client_id")
+  phone     String
+  label     String?
+  createdAt DateTime @default(now()) @map("created_at")
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([phone])
+  @@index([clientId])
+  @@map("client_phones")
 }
 
 model ClientAm {
@@ -98,6 +114,7 @@ model Thread {
   lastMessageAt  DateTime? @map("last_message_at")
   assigneeAmId     String?   @map("assignee_am_id")
   replyFromAddress String?   @map("reply_from_address")
+  quoPhoneNumberId String?   @map("quo_phone_number_id")
   sourceUrl        String?   @map("source_url")
   sample         Boolean   @default(false)
   raw            Json?
@@ -108,6 +125,7 @@ model Thread {
   assignee Am?       @relation(fields: [assigneeAmId], references: [id], onDelete: SetNull)
   messages Message[]
   drafts   Draft[]
+  outbound OutboundMessage[]
 
   @@unique([platform, externalId])
   @@index([clientId, lastActivityAt])
@@ -204,4 +222,31 @@ model SyncState {
   metadata         Json?
 
   @@map("sync_state")
+}
+
+model OutboundMessage {
+  id              String    @id @default(cuid())
+  threadId        String    @map("thread_id")
+  clientId        String    @map("client_id")
+  channel         String
+  fromAddress     String    @map("from_address")
+  toAddress       String    @map("to_address")
+  subject         String?
+  body            String    @db.Text
+  status          String    @default("draft")
+  approvedByEmail String?   @map("approved_by")
+  approvedAt      DateTime? @map("approved_at")
+  sentAt          DateTime? @map("sent_at")
+  externalId      String?   @map("external_id")
+  error           String?   @db.Text
+  attempts        Int       @default(0)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([status, approvedAt])
+  @@index([clientId, createdAt])
+  @@map("outbound_messages")
 }

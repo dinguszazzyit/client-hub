@@ -1,12 +1,14 @@
+import { canAccessClient, scopeFromViewer } from "@/lib/access";
+import { getViewer } from "@/lib/viewer";
 import { draftRequestSchema } from "@/lib/ingest/schema";
 import { createMissiveDraft } from "@/lib/missive/create-draft";
-import { getActor } from "@/lib/session";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const actor = await getActor();
-  if (!actor) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const viewer = await getViewer();
+  if (viewer.kind === "anonymous") return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (viewer.kind === "unassigned") return Response.json({ error: "Ask an admin to assign you to a client." }, { status: 403 });
 
   let json: unknown;
   try {
@@ -19,9 +21,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid draft", issues: parsed.error.flatten() }, { status: 400 });
   }
 
+  if (!canAccessClient(scopeFromViewer(viewer), parsed.data.clientId)) {
+    return Response.json({ error: "You can only draft for clients assigned to you." }, { status: 403 });
+  }
+
   const result = await createMissiveDraft({
-    actorEmail: actor.email,
-    actorName: actor.name,
+    actorEmail: viewer.email,
+    actorName: viewer.email,
     ...parsed.data,
   });
   if (!result.ok) {

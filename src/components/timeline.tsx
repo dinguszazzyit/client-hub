@@ -3,6 +3,19 @@ import { platformLabel } from "@/lib/constants";
 import { formatPair } from "@/lib/format";
 import { displayBody, previewText } from "@/lib/text";
 
+type OutboundItem = {
+  id: string;
+  status: string;
+  channel: string;
+  body: string;
+  subject: string | null;
+  createdAt: Date;
+  error: string | null;
+  fromAddress: string;
+  toAddress: string;
+  thread: { id: string; subject: string | null; platform: string };
+};
+
 type TimelineMessage = {
   id: string;
   platform: string;
@@ -18,8 +31,12 @@ type TimelineMessage = {
   thread: { id: string; subject: string | null; platform: string };
 };
 
-export function Timeline({ messages }: { messages: TimelineMessage[] }) {
-  if (messages.length === 0) {
+export function Timeline({ messages, outbound = [] }: { messages: TimelineMessage[]; outbound?: OutboundItem[] }) {
+  const entries = [
+    ...messages.map((message) => ({ kind: "message" as const, at: message.sentAt.getTime(), message })),
+    ...outbound.map((item) => ({ kind: "outbound" as const, at: item.createdAt.getTime(), item })),
+  ].sort((a, b) => b.at - a.at);
+  if (entries.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-line bg-card px-5 py-10 text-sm text-[#6f675e]" data-testid="timeline">
         No messages for this client yet. Run a Missive sync or push a message to <code className="text-ink">POST /api/ingest</code>.
@@ -29,7 +46,28 @@ export function Timeline({ messages }: { messages: TimelineMessage[] }) {
 
   return (
     <ol className="relative space-y-3 border-l border-line pl-6" data-testid="timeline">
-      {messages.map((message) => {
+      {entries.map((entry) => {
+        if (entry.kind === "outbound") {
+          const item = entry.item;
+          return (
+            <li key={item.id} className="relative">
+              <span className="absolute -left-[37px] top-3">
+                <PlatformIcon platform={item.thread.platform} />
+              </span>
+              <article className="rounded-2xl border border-dashed border-[#ead7b0] bg-[#fbf8f3] px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-full bg-[#f8efdc] px-2 py-0.5 font-medium uppercase tracking-wide text-[#8a5a16]">{item.status}</span>
+                  <span>{item.channel}</span>
+                  <span className="text-[#6f675e]">{item.fromAddress} → {item.toAddress}</span>
+                </div>
+                <h3 className="mt-2 text-sm font-medium">{item.thread.subject || item.subject || "Outbound"}</h3>
+                <p className="mt-1 line-clamp-3 text-sm text-[#3c372f]">{item.body}</p>
+                {item.error ? <p className="mt-1 text-xs text-clay">{item.error}</p> : null}
+              </article>
+            </li>
+          );
+        }
+        const message = entry.message;
         const when = formatPair(message.sentAt);
         const author = message.senderName || message.senderAddress || "Unknown";
         const thread = message.thread.subject || message.subject || "Untitled thread";
