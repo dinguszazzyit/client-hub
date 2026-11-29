@@ -29,6 +29,7 @@ model Client {
   contacts ClientContact[]
   outbound OutboundMessage[]
   taskRequests TaskRequest[]
+  slaOverride SlaOverride?
 
   @@index([squad])
   @@map("clients")
@@ -57,6 +58,7 @@ model Am {
 
   clients ClientAm[]
   threads Thread[]
+  slaOverride SlaOverride?
 
   @@map("ams")
 }
@@ -266,6 +268,7 @@ model OutboundMessage {
   externalId      String?   @map("external_id")
   error           String?   @db.Text
   attempts        Int       @default(0)
+  originalBody    String?   @map("original_body") @db.Text
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
@@ -330,4 +333,31 @@ model TaskRequest {
   @@index([threadId])
   @@index([clientId])
   @@map("task_requests")
+}
+
+model SlaSettings {
+  id                String   @id
+  hours             Int
+  nearBreachPercent Int      @map("near_breach_percent")
+  businessDays      Int[]    @map("business_days")
+  startMinute       Int      @map("start_minute")
+  endMinute         Int      @map("end_minute")
+  timezone          String
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@map("sla_settings")
+}
+
+model SlaOverride {
+  id        String   @id @default(cuid())
+  amId      String?  @unique @map("am_id")
+  clientId  String?  @unique @map("client_id")
+  hours     Int
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  am     Am?     @relation(fields: [amId], references: [id], onDelete: Cascade)
+  client Client? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@map("sla_overrides")
 }

@@ -35,6 +35,7 @@ export async function HubFrame({ children }: { children?: React.ReactNode }) {
         actor={actor}
         devBypass={bypass}
         hasSample={sample}
+        isAdmin={viewer.kind === "admin"}
         accountSlot={bypass ? null : <SignOutButton />}
       >
         {children}
