@@ -1,5 +1,4 @@
 import { ClientWorkspace } from "@/components/client-workspace";
-import { HubFrame } from "@/components/hub-frame";
 import { formatPair } from "@/lib/format";
 import { splitAddresses } from "@/lib/outbound/addresses";
 import { scopeFromViewer } from "@/lib/access";
@@ -26,7 +25,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 export default async function ClientPage({ params }: Params) {
   const viewer = await getViewer();
   if (viewer.kind === "anonymous") redirect("/login");
-  if (viewer.kind === "unassigned") return <HubFrame />;
+  if (viewer.kind === "unassigned") return null;
   const { id } = await params;
   const scope = scopeFromViewer(viewer);
   await clearStaleDrafting();
@@ -40,7 +39,6 @@ export default async function ClientPage({ params }: Params) {
   const outboundWhen = formatPair(lastOutbound?.sentAt);
 
   return (
-    <HubFrame>
       <div className="mx-auto max-w-4xl px-4 py-6 md:px-8 md:py-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">{client.squad}</p>
         <div className="mt-1 flex flex-wrap items-center gap-3">
@@ -129,7 +127,6 @@ export default async function ClientPage({ params }: Params) {
           </section>
         ) : null}
       </div>
-    </HubFrame>
   );
 }
 

@@ -283,6 +283,7 @@ model OutboundMessage {
 
   @@index([status, approvedAt])
   @@index([clientId, createdAt])
+  @@index([threadId])
   @@map("outbound_messages")
 }
 
@@ -377,5 +378,6 @@ model ThreadMark {
   thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
 
   @@index([kind, markedAt])
+  @@index([markedAt])
   @@map("thread_marks")
 }

@@ -4,9 +4,10 @@ import { CRON_TOTAL_BUDGET_MS, MISSIVE_CRON_BUDGET_MS, QUO_CRON_BUDGET_MS, remai
 import { syncMissive } from "@/lib/missive/sync";
 import { sendApprovedOutbound } from "@/lib/outbound/send";
 import { syncQuo } from "@/lib/quo/sync";
+import { revalidateSidebar } from "@/lib/sidebar-cache";
 
 export const runtime = "nodejs";
-export const maxDuration = 300;
+export const maxDuration = 60;
 
 async function run(request: Request) {
   const denied = authorizeCron(request);
@@ -24,6 +25,7 @@ async function run(request: Request) {
       stubs.push(await connector.sync());
     }
   }
+  revalidateSidebar();
   return Response.json({
     ok: missive.ok,
     imported_threads: missive.conversations,

@@ -1,4 +1,3 @@
-import { HubFrame } from "@/components/hub-frame";
 import { scopeFromViewer } from "@/lib/access";
 import { getViewer } from "@/lib/viewer";
 import { platformLabel } from "@/lib/constants";
@@ -15,14 +14,12 @@ export default async function SearchPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const viewer = await getViewer();
-  if (viewer.kind === "anonymous") return <HubFrame />;
-  if (viewer.kind === "unassigned") return <HubFrame />;
+  if (viewer.kind === "anonymous" || viewer.kind === "unassigned") return null;
   const params = await searchParams;
   const q = (Array.isArray(params.q) ? params.q[0] : params.q) || "";
   const results = q.trim().length >= 2 ? await searchMessages(q, scopeFromViewer(viewer)) : [];
 
   return (
-    <HubFrame>
       <div className="mx-auto max-w-3xl px-4 py-6 md:px-8 md:py-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">Search</p>
         <h1 className="mt-1 font-display text-4xl">Messages</h1>
@@ -71,6 +68,5 @@ export default async function SearchPage({
           })}
         </ul>
       </div>
-    </HubFrame>
   );
 }

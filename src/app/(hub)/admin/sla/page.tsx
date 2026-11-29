@@ -1,5 +1,4 @@
 import { SlaSettingsForm } from "@/components/sla-settings-form";
-import { HubFrame } from "@/components/hub-frame";
 import { adminStatus } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { getSlaSettings } from "@/lib/sla/settings";
@@ -19,7 +18,6 @@ export default async function SlaSettingsPage() {
   ]);
 
   return (
-    <HubFrame>
       <div className="mx-auto max-w-3xl px-4 py-8 md:px-10">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">Admins</p>
         <h1 className="mt-1 font-display text-4xl text-ink">Reply window</h1>
@@ -28,6 +26,5 @@ export default async function SlaSettingsPage() {
         </p>
         <SlaSettingsForm settings={settings} ams={ams} clients={clients} />
       </div>
-    </HubFrame>
   );
 }

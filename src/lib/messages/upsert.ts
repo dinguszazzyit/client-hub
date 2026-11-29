@@ -126,7 +126,7 @@ export async function upsertNormalizedMessage(input: NormalizedMessageInput) {
       created: !existingMessage,
       clientId: input.clientId || thread.clientId,
     };
-  });
+  }, { maxWait: 2_000, timeout: 8_000 });
 }
 
 async function recomputeThread(
@@ -134,16 +134,44 @@ async function recomputeThread(
   threadId: string,
   status: string,
 ) {
-  const [latest, lastInbound, lastOutbound] = await Promise.all([
-    tx.message.findFirst({ where: { threadId }, orderBy: { sentAt: "desc" } }),
-    tx.message.findFirst({ where: { threadId, direction: "inbound" }, orderBy: { sentAt: "desc" } }),
-    tx.message.findFirst({ where: { threadId, direction: "outbound" }, orderBy: { sentAt: "desc" } }),
-  ]);
-  const replyFromAddress = lastInbound
+  const [summary] = await tx.$queryRaw<
+    {
+      latest: Date | null;
+      direction: string | null;
+      inbound: Date | null;
+      outbound: Date | null;
+      recipients: unknown;
+      body: string | null;
+      subject: string | null;
+    }[]
+  >`
+    SELECT
+      latest.sent_at AS latest,
+      latest.direction AS direction,
+      inbound.sent_at AS inbound,
+      inbound.recipients AS recipients,
+      inbound.body_text AS body,
+      inbound.subject AS subject,
+      outbound.sent_at AS outbound
+    FROM (SELECT 1) AS anchor
+    LEFT JOIN LATERAL (
+      SELECT sent_at, direction FROM messages WHERE thread_id = ${threadId} ORDER BY sent_at DESC, id DESC LIMIT 1
+    ) latest ON true
+    LEFT JOIN LATERAL (
+      SELECT sent_at, recipients, body_text, subject
+      FROM messages WHERE thread_id = ${threadId} AND direction = 'inbound'
+      ORDER BY sent_at DESC, id DESC LIMIT 1
+    ) inbound ON true
+    LEFT JOIN LATERAL (
+      SELECT sent_at FROM messages WHERE thread_id = ${threadId} AND direction = 'outbound'
+      ORDER BY sent_at DESC, id DESC LIMIT 1
+    ) outbound ON true
+  `;
+  const replyFromAddress = summary?.inbound
     ? selectReplyFromAddress({
-        recipients: readRecipients(lastInbound.recipients),
-        bodyText: lastInbound.bodyText,
-        subject: lastInbound.subject,
+        recipients: readRecipients(summary.recipients),
+        bodyText: summary.body,
+        subject: summary.subject,
         agencyDomain: agencyDomain(),
         aliases: configuredAliases(),
       })
@@ -151,10 +179,10 @@ async function recomputeThread(
   await tx.thread.update({
     where: { id: threadId },
     data: {
-      lastActivityAt: latest?.sentAt ?? null,
-      lastInboundAt: lastInbound?.sentAt ?? null,
-      lastOutboundAt: lastOutbound?.sentAt ?? null,
-      needsReply: status === "open" && latest?.direction === "inbound",
+      lastActivityAt: summary?.latest ?? null,
+      lastInboundAt: summary?.inbound ?? null,
+      lastOutboundAt: summary?.outbound ?? null,
+      needsReply: status === "open" && summary?.direction === "inbound",
       replyFromAddress,
     },
   });

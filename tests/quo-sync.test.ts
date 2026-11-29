@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/lib/prisma";
-import { MISSIVE_CRON_BUDGET_MS, QUO_CRON_BUDGET_MS, remainingSlice } from "../src/lib/cron-budget";
+import { CRON_TOTAL_BUDGET_MS, MISSIVE_CRON_BUDGET_MS, QUO_CRON_BUDGET_MS, remainingSlice } from "../src/lib/cron-budget";
 import { markThreadAsClient, quoParticipantPhones } from "../src/lib/quo/assign";
 import { searchQuoContactByPhone } from "../src/lib/quo/client";
 import { matchQuoParticipant, matchQuoParticipants, type QuoMatchIndex } from "../src/lib/quo/match";
@@ -116,12 +116,12 @@ describe("Quo matching and rate limit", () => {
     }
   });
 
-  it("keeps Quo and Missive inside a 240s cron", () => {
-    expect(QUO_CRON_BUDGET_MS + MISSIVE_CRON_BUDGET_MS).toBeLessThanOrEqual(240_000);
-    expect(remainingSlice(0, QUO_CRON_BUDGET_MS)).toBe(100_000);
-    expect(remainingSlice(100_000, MISSIVE_CRON_BUDGET_MS)).toBe(120_000);
-    expect(remainingSlice(200_000, MISSIVE_CRON_BUDGET_MS)).toBe(40_000);
-    expect(remainingSlice(240_000, MISSIVE_CRON_BUDGET_MS)).toBe(0);
+  it("keeps Quo and Missive inside a one-minute cron", () => {
+    expect(CRON_TOTAL_BUDGET_MS).toBeLessThanOrEqual(60_000);
+    expect(QUO_CRON_BUDGET_MS + MISSIVE_CRON_BUDGET_MS).toBeLessThanOrEqual(CRON_TOTAL_BUDGET_MS);
+    expect(remainingSlice(0, QUO_CRON_BUDGET_MS)).toBe(QUO_CRON_BUDGET_MS);
+    expect(remainingSlice(QUO_CRON_BUDGET_MS, MISSIVE_CRON_BUDGET_MS)).toBe(MISSIVE_CRON_BUDGET_MS);
+    expect(remainingSlice(CRON_TOTAL_BUDGET_MS, MISSIVE_CRON_BUDGET_MS)).toBe(0);
   });
 });
 

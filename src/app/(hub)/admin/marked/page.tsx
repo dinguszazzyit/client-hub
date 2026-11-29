@@ -1,4 +1,3 @@
-import { HubFrame } from "@/components/hub-frame";
 import { adminStatus } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { MARK_KINDS, MARK_LABEL, isMarkKind } from "@/lib/triage/kinds";
@@ -28,7 +27,6 @@ export default async function MarkedThreadsPage({
   });
 
   return (
-    <HubFrame>
       <div className="mx-auto max-w-3xl px-4 py-8 md:px-10">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">Admins</p>
         <h1 className="mt-1 font-display text-4xl text-ink">Not client mail</h1>
@@ -59,7 +57,6 @@ export default async function MarkedThreadsPage({
           ))}
         </ul>
       </div>
-    </HubFrame>
   );
 }
 
