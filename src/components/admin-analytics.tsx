@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AnalyticsFilters } from "@/components/analytics-filters";
+import { WaitingAge } from "@/components/waiting-age";
 import type { AdminAnalytics } from "@/lib/sla/analytics";
 import { formatHoursFromMinutes, formatPercent } from "@/lib/sla/clock";
 
@@ -60,6 +61,7 @@ export function AdminAnalyticsView({
           why="Still waiting, and already past the reply window. This is right now, not limited to the dates above."
         />
       </section>
+      <WaitingAge week={data.waiting7} ten={data.waiting10} />
 
       <h2 className="mb-1.5 mt-8 font-display text-[26px]">Account managers</h2>
       <p className="mb-3 text-sm text-[#6f675e]">One row per person. Open a name to see only their clients.</p>

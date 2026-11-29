@@ -7,6 +7,8 @@ export type SidebarClient = {
   ams: { id: string; name: string }[];
   channelNames: string[];
   needsReply: number;
+  waiting7: number;
+  waiting10: number;
   unread: boolean;
   unreadCount: number;
   hasMessages: boolean;

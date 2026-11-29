@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { clientIdWhere, clientWhere, type AccessScope } from "@/lib/access";
 import { channelTokens, type SidebarClient } from "@/lib/filters";
+import { countableClientThread } from "@/lib/triage/marks";
 
 export async function loadSidebar(userEmail: string, scope: AccessScope): Promise<SidebarClient[]> {
   const scoped = clientIdWhere(scope);
@@ -14,11 +15,7 @@ export async function loadSidebar(userEmail: string, scope: AccessScope): Promis
       },
       orderBy: { name: "asc" },
     }),
-    prisma.thread.groupBy({
-      by: ["clientId"],
-      where: { needsReply: true, status: "open", OR: [{ classification: null }, { classification: "client" }], ...scoped },
-      _count: { _all: true },
-    }),
+    waitingByClient(scope),
     unreadThreadCounts(userEmail, scope),
     prisma.message.groupBy({
       by: ["clientId"],
@@ -27,7 +24,9 @@ export async function loadSidebar(userEmail: string, scope: AccessScope): Promis
     }),
   ]);
 
-  const replies = new Map(replyCounts.map((row) => [row.clientId, row._count._all]));
+  const replies = new Map(replyCounts.map((row) => [row.clientId, row.waiting]));
+  const waiting7 = new Map(replyCounts.map((row) => [row.clientId, row.waiting7]));
+  const waiting10 = new Map(replyCounts.map((row) => [row.clientId, row.waiting10]));
   const unreadCounts = new Map(unreadRows.map((row) => [row.clientId, row.count]));
   const messagesByClient = new Map(messageCounts.map((row) => [row.clientId, row._count._all]));
 
@@ -45,11 +44,39 @@ export async function loadSidebar(userEmail: string, scope: AccessScope): Promis
       ams: client.ams.map((link) => ({ id: link.am.id, name: link.am.name })),
       channelNames: [...new Set(names)],
       needsReply: replies.get(client.id) ?? 0,
+      waiting7: waiting7.get(client.id) ?? 0,
+      waiting10: waiting10.get(client.id) ?? 0,
       unreadCount: unreadCounts.get(client.id) ?? 0,
       unread: (unreadCounts.get(client.id) ?? 0) > 0,
       hasMessages: (messagesByClient.get(client.id) ?? 0) > 0,
     };
   });
+}
+
+async function waitingByClient(scope: AccessScope) {
+  if (scope.kind === "none" || (scope.kind === "clients" && scope.ids.length === 0)) return [];
+  const scopeSql =
+    scope.kind === "clients" ? Prisma.sql`AND t.client_id IN (${Prisma.join(scope.ids)})` : Prisma.empty;
+  return prisma.$queryRaw<{ clientId: string; waiting: number; waiting7: number; waiting10: number }[]>`
+    SELECT
+      t.client_id AS "clientId",
+      COUNT(*)::int AS waiting,
+      COUNT(*) FILTER (
+        WHERE t.last_inbound_at IS NOT NULL
+          AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '7 days'
+      )::int AS "waiting7",
+      COUNT(*) FILTER (
+        WHERE t.last_inbound_at IS NOT NULL
+          AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '10 days'
+      )::int AS "waiting10"
+    FROM threads t
+    WHERE t.needs_reply = true
+      AND t.status = 'open'
+      AND t.client_id IS NOT NULL
+      AND ${countableClientThread("t")}
+      ${scopeSql}
+    GROUP BY t.client_id
+  `;
 }
 
 async function unreadThreadCounts(userEmail: string, scope: AccessScope) {
@@ -63,7 +90,7 @@ async function unreadThreadCounts(userEmail: string, scope: AccessScope) {
     FROM threads t
     LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.user_email = ${userEmail}
     WHERE t.client_id IS NOT NULL
-      AND COALESCE(t.classification, 'client') = 'client'
+      AND ${countableClientThread("t")}
       ${scopeSql}
       AND (
         EXISTS (
@@ -135,7 +162,7 @@ export async function getClientPage(id: string, scope: AccessScope) {
       take: 300,
       include: { thread: true },
     }),
-    prisma.thread.count({ where: { clientId: id, status: "open" } }),
+    prisma.thread.count({ where: { clientId: id, status: "open", mark: { is: null }, OR: [{ classification: null }, { classification: "client" }] } }),
     prisma.message.findFirst({
       where: { clientId: id, direction: "inbound" },
       orderBy: { sentAt: "desc" },
@@ -144,7 +171,13 @@ export async function getClientPage(id: string, scope: AccessScope) {
       where: { clientId: id, direction: "outbound" },
       orderBy: { sentAt: "desc" },
     }),
-    prisma.message.count({ where: { clientId: id, sentAt: { gte: since } } }),
+    prisma.message.count({
+      where: {
+        clientId: id,
+        sentAt: { gte: since },
+        thread: { mark: { is: null }, OR: [{ classification: null }, { classification: "client" }] },
+      },
+    }),
     prisma.draft.findMany({
       where: { clientId: id },
       orderBy: { createdAt: "desc" },

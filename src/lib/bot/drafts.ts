@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { OUTBOUND_CHANNELS, type OutboundChannel } from "@/lib/outbound/policy";
 import { joinAddresses, splitAddresses } from "@/lib/outbound/addresses";
+import { threadIsMarked } from "@/lib/triage/marks";
 
 export const DRAFTING_STALE_MS = 15 * 60 * 1000;
 
@@ -32,6 +33,9 @@ export async function startBotDraft(input: { thread_id?: string; missive_convers
   await clearStaleDrafting(now);
   const thread = await resolveBotThread(input);
   if (!thread) return { ok: false as const, status: 404, error: "Thread not found" };
+  if (await threadIsMarked(thread.id)) {
+    return { ok: false as const, status: 409, error: "This thread is marked as not client mail" };
+  }
   if (thread.draftStatus === "drafting" && !isStaleDrafting(thread.draftStatus, thread.draftingStartedAt, now)) {
     return { ok: true as const, status: 200, threadId: thread.id, already: true };
   }
@@ -69,6 +73,9 @@ export async function saveBotDraft(input: {
   }
   const thread = await resolveBotThread(input);
   if (!thread?.clientId) return { ok: false as const, status: 404, error: "Thread not found" };
+  if (await threadIsMarked(thread.id)) {
+    return { ok: false as const, status: 409, error: "This thread is marked as not client mail" };
+  }
   const toAddress = joinAddresses(splitAddresses(input.to));
   const cc = splitAddresses(input.cc);
   const existing = await prisma.outboundMessage.findFirst({

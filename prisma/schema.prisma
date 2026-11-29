@@ -150,6 +150,7 @@ model Thread {
   outbound OutboundMessage[]
   reads    ThreadRead[]
   taskRequests TaskRequest[]
+  mark     ThreadMark?
 
   @@unique([platform, externalId])
   @@index([clientId, lastActivityAt])
@@ -360,4 +361,17 @@ model SlaOverride {
   client Client? @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
   @@map("sla_overrides")
+}
+
+model ThreadMark {
+  id            String   @id @default(cuid())
+  threadId      String   @unique @map("thread_id")
+  kind          String
+  markedByEmail String   @map("marked_by")
+  markedAt      DateTime @default(now()) @map("marked_at")
+
+  thread Thread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([kind, markedAt])
+  @@map("thread_marks")
 }

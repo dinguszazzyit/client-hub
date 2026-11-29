@@ -12,6 +12,15 @@ function adminLink(active: boolean) {
   return `rounded-lg px-2.5 py-2 text-sm ${active ? "bg-white/10 text-white" : "text-[#d9d0c6] hover:bg-white/5"}`;
 }
 
+function CountBadge({ count, label, title, className }: { count: number; label: string; title: string; className: string }) {
+  if (count < 1) return null;
+  return (
+    <span title={title} className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${className}`}>
+      {count} {label}
+    </span>
+  );
+}
+
 export function Shell({
   clients,
   actor,
@@ -71,6 +80,9 @@ export function Shell({
               <Link href="/admin/sla" className={adminLink(pathname.startsWith("/admin/sla"))}>
                 Reply window
               </Link>
+              <Link href="/admin/marked" className={adminLink(pathname.startsWith("/admin/marked"))}>
+                Not client mail
+              </Link>
             </nav>
           ) : null}
           <form key={params.toString()} action={pathname} method="get" className="mt-4 space-y-2">
@@ -115,7 +127,7 @@ export function Shell({
               </label>
               <label className="inline-flex items-center gap-1.5">
                 <input type="checkbox" name="needsReply" value="1" defaultChecked={filters.needsReply} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-                Needs reply
+                Waiting
               </label>
               <button type="submit" className="rounded-md px-1.5 py-0.5 text-[#f0d7b0] hover:bg-white/5">
                 Apply
@@ -129,6 +141,16 @@ export function Shell({
           </form>
           <p className="mt-3 text-[11px] leading-snug text-[#b7aea3]">
             {filtersActive ? `${filtered.length} of ${clients.length} match these filters` : `${clients.length} clients`}
+          </p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] leading-snug text-[#b7aea3]">
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-2 w-2 rounded-full bg-[#e7a07a]" aria-hidden />
+              unread
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <i className="inline-block h-2 w-2 rounded-full bg-brass" aria-hidden />
+              waiting
+            </span>
           </p>
           <p className="text-[11px] leading-snug text-[#9c948a]">Replies are sent only after an AM clicks Send.</p>
         </div>
@@ -150,15 +172,29 @@ export function Shell({
                       >
                         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${client.unread ? "bg-[#e7a07a]" : "bg-transparent"}`} aria-hidden />
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className={`truncate text-sm ${client.unread ? "font-semibold text-white" : ""} ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>{client.name}</span>
-                            {client.unreadCount > 0 ? (
-                              <span className="rounded-full bg-[#e7a07a] px-1.5 text-[10px] font-semibold text-[#1c1915]">{client.unreadCount}</span>
-                            ) : null}
-                            {client.needsReply > 0 ? (
-                              <span className="rounded-full bg-[#a87432] px-1.5 text-[10px] font-semibold text-[#1c1915]">{client.needsReply}</span>
-                            ) : null}
-                          </span>
+                          <span className={`block truncate text-sm ${client.unread ? "font-semibold text-white" : ""} ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>{client.name}</span>
+                          {client.unreadCount > 0 || client.needsReply > 0 ? (
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              <CountBadge
+                                count={client.unreadCount}
+                                label="unread"
+                                title="New since you last opened this client: a message from them, a bot draft, or a task ready to review."
+                                className="bg-[#e7a07a] text-[#1c1915]"
+                              />
+                              <CountBadge
+                                count={client.needsReply}
+                                label="waiting"
+                                title="The client wrote last. Nobody on our side has replied yet. On time, due soon, and overdue are on the home page."
+                                className="bg-brass text-[#f6f1ea]"
+                              />
+                            </span>
+                          ) : null}
+                          {client.waiting7 > 0 ? (
+                            <span className="mt-1 block text-[11px] leading-snug text-[#e7c4bc]">
+                              Waiting 7+ days: {client.waiting7}
+                              {client.waiting10 > 0 ? ` · 10+ days: ${client.waiting10}` : ""}
+                            </span>
+                          ) : null}
                           <span className="block truncate text-[11px] text-[#b7aea3]">
                             {am || "Unassigned"}
                             {client.preferredChannel ? ` · ${client.preferredChannel}` : ""}

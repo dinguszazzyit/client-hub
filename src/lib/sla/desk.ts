@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { AccessScope } from "@/lib/access";
 import { formatBusinessWait, type SlaStatus } from "@/lib/sla/clock";
 import { ensureSlaSettings, getSlaSettings } from "@/lib/sla/settings";
+import { countableClientThread } from "@/lib/triage/marks";
 
 export type WaitingThread = {
   id: string;
@@ -20,6 +21,8 @@ export type ReplyDesk = {
   waiting: number;
   dueSoon: number;
   overdue: number;
+  waiting7: number;
+  waiting10: number;
   oldest: { waitLabel: string; clientName: string; subject: string | null } | null;
   threads: WaitingThread[];
   weekMessages: number;
@@ -95,7 +98,7 @@ export async function getReplyDesk(scope: AccessScope): Promise<ReplyDesk> {
         CROSS JOIN settings s
         WHERE t.needs_reply = true
           AND t.status = 'open'
-          AND COALESCE(t.classification, 'client') = 'client'
+          AND ${countableClientThread("t")}
           AND t.last_inbound_at IS NOT NULL
           ${clientScope}
       )
@@ -124,7 +127,7 @@ export async function getReplyDesk(scope: AccessScope): Promise<ReplyDesk> {
         "clientName" ASC
       LIMIT 300
     `,
-    prisma.$queryRaw<{ waiting: number; dueSoon: number; overdue: number; oldestElapsed: number | null }[]>`
+    prisma.$queryRaw<{ waiting: number; dueSoon: number; overdue: number; waiting7: number; waiting10: number; oldestElapsed: number | null }[]>`
       WITH settings AS (
         SELECT hours, near_breach_percent, business_days, start_minute, end_minute, timezone
         FROM sla_settings WHERE id = 'studio'
@@ -150,13 +153,14 @@ export async function getReplyDesk(scope: AccessScope): Promise<ReplyDesk> {
               s.hours
             ) * 60
           )::int AS sla_minutes,
-          s.near_breach_percent
+          s.near_breach_percent,
+          t.last_inbound_at AS inbound_at
         FROM threads t
         JOIN clients c ON c.id = t.client_id
         CROSS JOIN settings s
         WHERE t.needs_reply = true
           AND t.status = 'open'
-          AND COALESCE(t.classification, 'client') = 'client'
+          AND ${countableClientThread("t")}
           AND t.last_inbound_at IS NOT NULL
           ${clientScope}
       )
@@ -164,20 +168,25 @@ export async function getReplyDesk(scope: AccessScope): Promise<ReplyDesk> {
         COUNT(*)::int AS waiting,
         COUNT(*) FILTER (WHERE elapsed < sla_minutes AND elapsed * 100 >= sla_minutes * near_breach_percent)::int AS "dueSoon",
         COUNT(*) FILTER (WHERE elapsed >= sla_minutes)::int AS overdue,
+        COUNT(*) FILTER (WHERE (inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '7 days')::int AS "waiting7",
+        COUNT(*) FILTER (WHERE (inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '10 days')::int AS "waiting10",
         MAX(elapsed)::int AS "oldestElapsed"
       FROM waiting
     `,
     prisma.$queryRaw<{ count: number }[]>`
       SELECT COUNT(*)::int AS count
       FROM messages m
+      JOIN threads t ON t.id = m.thread_id
       WHERE m.platform IN ('missive', 'quo')
         AND (m.sent_at AT TIME ZONE 'UTC') >= ${weekAgo}
+        AND ${countableClientThread("t")}
         ${messageScope}
     `,
     prisma.$queryRaw<{ count: number }[]>`
       SELECT COUNT(*)::int AS count
       FROM outbound_messages o
       WHERE o.source = 'bot' AND o.status = 'draft'
+        AND NOT EXISTS (SELECT 1 FROM thread_marks tm WHERE tm.thread_id = o.thread_id)
         ${outboundScope}
     `,
   ]);
@@ -201,6 +210,8 @@ export async function getReplyDesk(scope: AccessScope): Promise<ReplyDesk> {
     waiting: Number(summary?.waiting ?? 0),
     dueSoon: Number(summary?.dueSoon ?? 0),
     overdue: Number(summary?.overdue ?? 0),
+    waiting7: Number(summary?.waiting7 ?? 0),
+    waiting10: Number(summary?.waiting10 ?? 0),
     oldest: oldestRow
       ? { waitLabel: oldestRow.waitLabel, clientName: oldestRow.clientName, subject: oldestRow.subject }
       : null,

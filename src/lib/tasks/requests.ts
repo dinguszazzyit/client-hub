@@ -114,6 +114,9 @@ export async function startTaskRequest(id: string, now = new Date()) {
   await clearStaleTaskDrafting(now);
   const row = await prisma.taskRequest.findUnique({ where: { id } });
   if (!row) return { ok: false as const, status: 404, error: "Task request not found" };
+  if (await prisma.threadMark.findUnique({ where: { threadId: row.threadId }, select: { id: true } })) {
+    return { ok: false as const, status: 409, error: "This thread is marked as not client mail" };
+  }
   if (row.status === "drafting" && !isStaleTaskDrafting(row.status, row.draftingStartedAt, now)) {
     return { ok: true as const, status: 200, id: row.id, already: true };
   }
