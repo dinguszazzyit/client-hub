@@ -38,11 +38,13 @@ export function Timeline({
   outbound = [],
   selectedThreadId,
   onSelectThread,
+  emptyText,
 }: {
   messages: TimelineMessage[];
   outbound?: OutboundItem[];
   selectedThreadId?: string | null;
   onSelectThread?: (threadId: string) => void;
+  emptyText?: string;
 }) {
   const entries = [
     ...messages.map((message) => ({ kind: "message" as const, at: asDate(message.sentAt).getTime(), message })),
@@ -51,7 +53,11 @@ export function Timeline({
   if (entries.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-line bg-card px-5 py-10 text-sm text-[#6f675e]" data-testid="timeline">
-        No messages for this client yet. Run a Missive sync or push a message to <code className="text-ink">POST /api/ingest</code>.
+        {emptyText ?? (
+          <>
+            No messages for this client yet. Run a Missive sync or push a message to <code className="text-ink">POST /api/ingest</code>.
+          </>
+        )}
       </div>
     );
   }

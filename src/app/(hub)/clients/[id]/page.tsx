@@ -6,14 +6,15 @@ import { getViewer } from "@/lib/viewer";
 import { configuredFallbackAddress } from "@/lib/missive/reply-from";
 import { clearStaleDrafting } from "@/lib/bot/drafts";
 import { clearStaleTaskDrafting } from "@/lib/tasks/requests";
-import { getClientPage, markThreadsRead } from "@/lib/queries";
+import { parseThreadFilter } from "@/lib/filters";
+import { getClientPage, revalidateSidebar } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 import { isMarkKind, type MarkKind } from "@/lib/triage/kinds";
 import type { TaskCard } from "@/components/task-panel";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
-type Params = { params: Promise<{ id: string }> };
+type Params = { params: Promise<{ id: string }>; searchParams: Promise<{ filter?: string | string[] }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { id } = await params;
@@ -22,18 +23,22 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   return { title: page?.client.name || "Client" };
 }
 
-export default async function ClientPage({ params }: Params) {
+export default async function ClientPage({ params, searchParams }: Params) {
   const viewer = await getViewer();
   if (viewer.kind === "anonymous") redirect("/login");
   if (viewer.kind === "unassigned") return null;
   const { id } = await params;
+  const filterParam = (await searchParams).filter;
+  const filter = parseThreadFilter(Array.isArray(filterParam) ? filterParam[0] : filterParam);
   const scope = scopeFromViewer(viewer);
   await clearStaleDrafting();
   await clearStaleTaskDrafting();
-  const page = await getClientPage(id, scope);
+  const page = await getClientPage(id, scope, { filter, userEmail: viewer.email });
   if (!page) notFound();
   const marks = await prisma.threadMark.findMany({ where: { thread: { clientId: id } } });
-  await markThreadsRead(viewer.email, id, viewer.amId);
+  // Sidebar counts stay cached for 45s and refresh on open. Threads stay unread until one is opened,
+  // so ?filter=unread still matches the badge after a reload.
+  revalidateSidebar();
   const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
   const outboundWhen = formatPair(lastOutbound?.sentAt);
@@ -51,6 +56,7 @@ export default async function ClientPage({ params }: Params) {
         {client.missiveLabelName ? <p className="mt-1 text-xs text-[#8a8175]">Missive label: {client.missiveLabelName}</p> : null}
 
         <ClientWorkspace
+          key={filter ?? "all"}
           clientId={client.id}
           taskThreads={missiveThreads.map((thread) => ({
             id: thread.id,
@@ -60,6 +66,8 @@ export default async function ClientPage({ params }: Params) {
           requests={taskRequests.map(toTaskCard)}
           aliases={replyAliases}
           fallbackAddress={configuredFallbackAddress()}
+          filter={filter}
+          truncated={!filter && missiveThreads.length === 20}
           threads={missiveThreads.map((thread) => ({
             id: thread.id,
             subject: thread.subject || "Untitled thread",
@@ -68,6 +76,7 @@ export default async function ClientPage({ params }: Params) {
             quoPhoneNumberId: thread.quoPhoneNumberId,
             draftStatus: thread.draftStatus,
             draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
+            lastInboundAt: thread.lastInboundAt?.toISOString() ?? null,
           }))}
           marks={marks.flatMap((mark) =>
             isMarkKind(mark.kind)
