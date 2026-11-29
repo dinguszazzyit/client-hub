@@ -1,5 +1,6 @@
 "use client";
 
+import { MarkThread, type ThreadMarkView } from "@/components/mark-thread";
 import { platformLabel } from "@/lib/constants";
 import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
 import { splitAddresses, unescapeNewlines } from "@/lib/outbound/addresses";
@@ -36,6 +37,7 @@ export function Composer({
   aliases,
   fallbackAddress,
   botDrafts = [],
+  marks = [],
   selectedThreadId,
   onThreadChange,
 }: {
@@ -44,6 +46,7 @@ export function Composer({
   aliases: string[];
   fallbackAddress: string | null;
   botDrafts?: BotDraft[];
+  marks?: ThreadMarkView[];
   selectedThreadId?: string | null;
   onThreadChange?: (threadId: string) => void;
 }) {
@@ -174,6 +177,7 @@ export function Composer({
             ))}
           </select>
         </label>
+        {threadId ? <MarkThread threadId={threadId} mark={marks.find((item) => item.threadId === threadId) ?? null} /> : null}
         <label className="block text-xs font-medium text-[#6f675e]">
           From
           <select

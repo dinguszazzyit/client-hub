@@ -80,6 +80,9 @@ export function Shell({
               <Link href="/admin/sla" className={adminLink(pathname.startsWith("/admin/sla"))}>
                 Reply window
               </Link>
+              <Link href="/admin/marked" className={adminLink(pathname.startsWith("/admin/marked"))}>
+                Not client mail
+              </Link>
             </nav>
           ) : null}
           <form key={params.toString()} action={pathname} method="get" className="mt-4 space-y-2">
@@ -184,6 +187,12 @@ export function Shell({
                                 title="The client wrote last. Nobody on our side has replied yet. On time, due soon, and overdue are on the home page."
                                 className="bg-brass text-[#f6f1ea]"
                               />
+                            </span>
+                          ) : null}
+                          {client.waiting7 > 0 ? (
+                            <span className="mt-1 block text-[11px] leading-snug text-[#e7c4bc]">
+                              Waiting 7+ days: {client.waiting7}
+                              {client.waiting10 > 0 ? ` · 10+ days: ${client.waiting10}` : ""}
                             </span>
                           ) : null}
                           <span className="block truncate text-[11px] text-[#b7aea3]">

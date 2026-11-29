@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensureSlaSettings } from "@/lib/sla/settings";
+import { countableClientThread } from "@/lib/triage/marks";
 
 export type AnalyticsFilters = {
   from: Date;
@@ -15,6 +16,8 @@ export type AdminAnalytics = {
   medianMinutes: number | null;
   averageMinutes: number | null;
   overdueNow: number;
+  waiting7: number;
+  waiting10: number;
   weekday: { dow: number; inbound: number; outbound: number }[];
   businessDays: number[];
   drafts: { sent: number; edited: number; discarded: number };
@@ -64,7 +67,7 @@ function measured(filters: AnalyticsFilters) {
       JOIN threads t ON t.id = m.thread_id
       WHERE m.platform IN ('missive', 'quo')
         AND m.client_id IS NOT NULL
-        AND COALESCE(t.classification, 'client') = 'client'
+        AND ${countableClientThread("t")}
         ${clientSql(Prisma.sql`m.client_id`, filters.clientId)}
         ${amSql(Prisma.sql`m.client_id`, filters.amId)}
     ),
@@ -131,39 +134,43 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         AVG(elapsed)::float AS average
       FROM measured
     `,
-    prisma.$queryRaw<{ overdue: number }[]>`
+    prisma.$queryRaw<{ overdue: number; waiting7: number; waiting10: number }[]>`
       WITH settings AS (
         SELECT hours, near_breach_percent, business_days, start_minute, end_minute, timezone
         FROM sla_settings WHERE id = 'studio'
       )
-      SELECT COUNT(*)::int AS overdue
+      SELECT
+        COUNT(*) FILTER (
+          WHERE business_minutes(
+            t.last_inbound_at AT TIME ZONE 'UTC',
+            NOW(),
+            s.timezone,
+            s.business_days,
+            s.start_minute,
+            s.end_minute
+          ) >= (
+            COALESCE(
+              (SELECT ov.hours FROM sla_overrides ov WHERE ov.client_id = c.id),
+              (
+                SELECT MIN(ov.hours) FROM client_ams ca
+                JOIN sla_overrides ov ON ov.am_id = ca.am_id
+                WHERE ca.client_id = c.id
+              ),
+              s.hours
+            ) * 60
+          )
+        )::int AS overdue,
+        COUNT(*) FILTER (WHERE (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '7 days')::int AS "waiting7",
+        COUNT(*) FILTER (WHERE (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '10 days')::int AS "waiting10"
       FROM threads t
       JOIN clients c ON c.id = t.client_id
       CROSS JOIN settings s
       WHERE t.needs_reply = true
         AND t.status = 'open'
-        AND COALESCE(t.classification, 'client') = 'client'
+        AND ${countableClientThread("t")}
         AND t.last_inbound_at IS NOT NULL
         ${clientSql(Prisma.sql`c.id`, filters.clientId)}
         ${amSql(Prisma.sql`c.id`, filters.amId)}
-        AND business_minutes(
-          t.last_inbound_at AT TIME ZONE 'UTC',
-          NOW(),
-          s.timezone,
-          s.business_days,
-          s.start_minute,
-          s.end_minute
-        ) >= (
-          COALESCE(
-            (SELECT ov.hours FROM sla_overrides ov WHERE ov.client_id = c.id),
-            (
-              SELECT MIN(ov.hours) FROM client_ams ca
-              JOIN sla_overrides ov ON ov.am_id = ca.am_id
-              WHERE ca.client_id = c.id
-            ),
-            s.hours
-          ) * 60
-        )
     `,
     prisma.slaSettings.findUniqueOrThrow({ where: { id: "studio" }, select: { businessDays: true } }),
     prisma.$queryRaw<{ dow: number; direction: string; count: number }[]>`
@@ -177,7 +184,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
       WHERE s.id = 'studio'
         AND m.platform IN ('missive', 'quo')
         AND m.client_id IS NOT NULL
-        AND COALESCE(t.classification, 'client') = 'client'
+        AND ${countableClientThread("t")}
         AND (m.sent_at AT TIME ZONE 'UTC') >= ${filters.from}
         AND (m.sent_at AT TIME ZONE 'UTC') < ${filters.to}
         ${clientSql(Prisma.sql`m.client_id`, filters.clientId)}
@@ -198,6 +205,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         COUNT(*) FILTER (WHERE o.status = 'discarded')::int AS discarded
       FROM outbound_messages o
       WHERE o.source = 'bot'
+        AND NOT EXISTS (SELECT 1 FROM thread_marks tm WHERE tm.thread_id = o.thread_id)
         AND (COALESCE(o.sent_at, o.approved_at, o.updated_at) AT TIME ZONE 'UTC') >= ${filters.from}
         AND (COALESCE(o.sent_at, o.approved_at, o.updated_at) AT TIME ZONE 'UTC') < ${filters.to}
         ${clientSql(Prisma.sql`o.client_id`, filters.clientId)}
@@ -248,7 +256,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         JOIN threads t ON t.id = m.thread_id
         WHERE m.platform IN ('missive', 'quo')
           AND m.client_id IS NOT NULL
-          AND COALESCE(t.classification, 'client') = 'client'
+          AND ${countableClientThread("t")}
           AND m.client_id IN (SELECT client_id FROM am_clients)
       ),
       starts AS (
@@ -311,6 +319,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         WHERE m.platform IN ('missive', 'quo')
           AND (m.sent_at AT TIME ZONE 'UTC') >= ${filters.from}
           AND (m.sent_at AT TIME ZONE 'UTC') < ${filters.to}
+          AND NOT EXISTS (SELECT 1 FROM thread_marks tm WHERE tm.thread_id = m.thread_id)
         GROUP BY ac.am_id
       ),
       waiting AS (
@@ -319,7 +328,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         JOIN am_clients ac ON ac.client_id = t.client_id
         WHERE t.needs_reply = true
           AND t.status = 'open'
-          AND COALESCE(t.classification, 'client') = 'client'
+          AND ${countableClientThread("t")}
         GROUP BY ac.am_id
       ),
       drafts AS (
@@ -334,6 +343,7 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
         FROM outbound_messages o
         JOIN am_clients ac ON ac.client_id = o.client_id
         WHERE o.source = 'bot'
+          AND NOT EXISTS (SELECT 1 FROM thread_marks tm WHERE tm.thread_id = o.thread_id)
           AND (COALESCE(o.sent_at, o.approved_at, o.updated_at) AT TIME ZONE 'UTC') >= ${filters.from}
           AND (COALESCE(o.sent_at, o.approved_at, o.updated_at) AT TIME ZONE 'UTC') < ${filters.to}
         GROUP BY ac.am_id
@@ -378,6 +388,8 @@ export async function getAdminAnalytics(filters: AnalyticsFilters): Promise<Admi
     medianMinutes: head?.median == null ? null : Number(head.median),
     averageMinutes: head?.average == null ? null : Number(head.average),
     overdueNow: Number(overdue[0]?.overdue ?? 0),
+    waiting7: Number(overdue[0]?.waiting7 ?? 0),
+    waiting10: Number(overdue[0]?.waiting10 ?? 0),
     weekday: [...byDay.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([dow, counts]) => ({ dow, inbound: counts.inbound, outbound: counts.outbound })),

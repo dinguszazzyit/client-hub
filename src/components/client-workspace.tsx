@@ -1,6 +1,7 @@
 "use client";
 
 import { Composer } from "@/components/composer";
+import type { ThreadMarkView } from "@/components/mark-thread";
 import { TaskPanel, type TaskCard } from "@/components/task-panel";
 import { Timeline } from "@/components/timeline";
 import { channelForPlatform } from "@/lib/outbound/policy";
@@ -37,6 +38,7 @@ export function ClientWorkspace({
   aliases,
   fallbackAddress,
   botDrafts,
+  marks = [],
   messages,
   outbound,
   children,
@@ -48,6 +50,7 @@ export function ClientWorkspace({
   aliases: string[];
   fallbackAddress: string | null;
   botDrafts: BotDraft[];
+  marks?: ThreadMarkView[];
   messages: Parameters<typeof Timeline>[0]["messages"];
   outbound: Parameters<typeof Timeline>[0]["outbound"];
   children?: ReactNode;
@@ -70,6 +73,7 @@ export function ClientWorkspace({
           aliases={aliases}
           fallbackAddress={fallbackAddress}
           botDrafts={botDrafts}
+          marks={marks}
           selectedThreadId={threadId}
           onThreadChange={selectThread}
         />

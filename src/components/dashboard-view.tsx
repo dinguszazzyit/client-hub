@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { MarkThread } from "@/components/mark-thread";
+import { WaitingAge } from "@/components/waiting-age";
 import type { ReplyDesk } from "@/lib/sla/desk";
 import { clockSummary, type SlaStatus } from "@/lib/sla/clock";
 
@@ -57,6 +59,7 @@ export function DashboardView({ desk, eyebrow }: { desk: ReplyDesk; eyebrow: str
           why={`Past the ${hours} business-hour window, and still unanswered.`}
         />
       </section>
+      <WaitingAge week={desk.waiting7} ten={desk.waiting10} />
 
       <section className="mt-8">
         <h2 className="font-display text-[26px] text-ink">Reply next</h2>
@@ -66,10 +69,10 @@ export function DashboardView({ desk, eyebrow }: { desk: ReplyDesk; eyebrow: str
         ) : (
           <ul>
             {desk.threads.map((thread) => (
-              <li key={thread.id}>
+              <li key={thread.id} className="mb-2.5 rounded-2xl border border-line bg-card px-4 py-3.5">
                 <Link
                   href={`/clients/${thread.clientId}`}
-                  className="mb-2.5 grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-3.5 rounded-2xl border border-line bg-card px-4 py-3.5 text-inherit"
+                  className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-3.5 text-inherit"
                 >
                   <span className={`h-2.5 w-2.5 rounded-full ${dot[thread.status]}`} aria-hidden />
                   <span className="min-w-0">
@@ -83,6 +86,9 @@ export function DashboardView({ desk, eyebrow }: { desk: ReplyDesk; eyebrow: str
                     </span>
                   </span>
                 </Link>
+                <div className="mt-2 pl-6">
+                  <MarkThread threadId={thread.id} />
+                </div>
               </li>
             ))}
           </ul>

@@ -8,6 +8,8 @@ import { configuredFallbackAddress } from "@/lib/missive/reply-from";
 import { clearStaleDrafting } from "@/lib/bot/drafts";
 import { clearStaleTaskDrafting } from "@/lib/tasks/requests";
 import { getClientPage, markThreadsRead } from "@/lib/queries";
+import { prisma } from "@/lib/prisma";
+import { isMarkKind, type MarkKind } from "@/lib/triage/kinds";
 import type { TaskCard } from "@/components/task-panel";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -31,6 +33,7 @@ export default async function ClientPage({ params }: Params) {
   await clearStaleTaskDrafting();
   const page = await getClientPage(id, scope);
   if (!page) notFound();
+  const marks = await prisma.threadMark.findMany({ where: { thread: { clientId: id } } });
   await markThreadsRead(viewer.email, id, viewer.amId);
   const { client, messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, replyAliases } = page;
   const inbound = formatPair(lastInbound?.sentAt);
@@ -68,6 +71,11 @@ export default async function ClientPage({ params }: Params) {
             draftStatus: thread.draftStatus,
             draftingStartedAt: thread.draftingStartedAt?.toISOString() ?? null,
           }))}
+          marks={marks.flatMap((mark) =>
+            isMarkKind(mark.kind)
+              ? [{ threadId: mark.threadId, kind: mark.kind as MarkKind, markedByEmail: mark.markedByEmail, markedAt: mark.markedAt.toISOString() }]
+              : [],
+          )}
           botDrafts={outbound
             .filter((item) => item.status === "draft")
             .map((item) => ({
