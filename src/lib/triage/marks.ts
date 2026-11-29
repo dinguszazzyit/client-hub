@@ -3,6 +3,7 @@ import { canAccessClient, scopeFromViewer, type Viewer } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { type MarkKind } from "@/lib/triage/kinds";
 import { removeMissiveDraft } from "@/lib/missive/mirror-draft";
+import { revalidateSidebar } from "@/lib/sidebar-cache";
 
 export { MARK_KINDS, MARK_LABEL, isMarkKind, type MarkKind } from "@/lib/triage/kinds";
 
@@ -28,6 +29,7 @@ export async function setThreadMark(viewer: Viewer, threadId: string, kind: Mark
     if (draft.missiveDraftId) await removeMissiveDraft(draft.id);
     else await prisma.outboundMessage.update({ where: { id: draft.id }, data: { missiveSyncStatus: "skipped", missiveSyncError: null } });
   }
+  revalidateSidebar();
   return { ok: true as const, mark };
 }
 
@@ -35,6 +37,7 @@ export async function clearThreadMark(viewer: Viewer, threadId: string) {
   const allowed = await assertCanMark(viewer, threadId);
   if (!allowed.ok) return allowed;
   await prisma.threadMark.deleteMany({ where: { threadId } });
+  revalidateSidebar();
   return { ok: true as const };
 }
 

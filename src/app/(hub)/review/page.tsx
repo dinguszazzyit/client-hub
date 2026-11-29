@@ -1,4 +1,3 @@
-import { HubFrame } from "@/components/hub-frame";
 import { getViewer } from "@/lib/viewer";
 import { markThreadAsClient, quoParticipantPhones } from "@/lib/quo/assign";
 import { prisma } from "@/lib/prisma";
@@ -9,11 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function ReviewPage() {
   const viewer = await getViewer();
   if (viewer.kind !== "admin") {
-    return (
-      <HubFrame>
-        <p className="p-8 text-sm text-[#6f675e]">Only admins can review mail that was not matched to a client.</p>
-      </HubFrame>
-    );
+    return <p className="p-8 text-sm text-[#6f675e]">Only admins can review mail that was not matched to a client.</p>;
   }
   const threads = await prisma.thread.findMany({
     where: { classification: "not_client" },
@@ -23,7 +18,6 @@ export default async function ReviewPage() {
   });
   const clients = await prisma.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } });
   return (
-    <HubFrame>
       <div className="mx-auto max-w-3xl px-4 py-6 md:px-8">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brass">Review</p>
         <h1 className="mt-1 font-display text-4xl">Not client</h1>
@@ -95,6 +89,5 @@ export default async function ReviewPage() {
           })}
         </ul>
       </div>
-    </HubFrame>
   );
 }

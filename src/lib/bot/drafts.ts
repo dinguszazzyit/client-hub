@@ -4,6 +4,7 @@ import { OUTBOUND_CHANNELS, type OutboundChannel } from "@/lib/outbound/policy";
 import { joinAddresses, splitAddresses } from "@/lib/outbound/addresses";
 import { threadIsMarked } from "@/lib/triage/marks";
 import { syncMissiveDraft } from "@/lib/missive/mirror-draft";
+import { revalidateSidebar } from "@/lib/sidebar-cache";
 
 export const DRAFTING_STALE_MS = 15 * 60 * 1000;
 
@@ -104,5 +105,6 @@ export async function saveBotDraft(input: {
     data: { draftStatus: "ready", draftingStartedAt: null },
   });
   await syncMissiveDraft(row.id);
+  revalidateSidebar();
   return { ok: true as const, status: existing ? 200 : 201, id: row.id, threadId: thread.id };
 }

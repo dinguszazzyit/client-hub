@@ -1,10 +1,28 @@
 import { Prisma } from "@prisma/client";
+import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
+import { revalidateSidebar, SIDEBAR_CACHE_TAG } from "@/lib/sidebar-cache";
 import { clientIdWhere, clientWhere, type AccessScope } from "@/lib/access";
 import { channelTokens, type SidebarClient } from "@/lib/filters";
 import { countableClientThread } from "@/lib/triage/marks";
 
-export async function loadSidebar(userEmail: string, scope: AccessScope): Promise<SidebarClient[]> {
+export { revalidateSidebar, SIDEBAR_CACHE_TAG } from "@/lib/sidebar-cache";
+
+function scopeKey(scope: AccessScope) {
+  if (scope.kind === "all") return "all";
+  if (scope.kind === "none") return "none";
+  return `clients:${[...scope.ids].sort().join(",")}`;
+}
+
+export function loadSidebar(userEmail: string, scope: AccessScope): Promise<SidebarClient[]> {
+  if (process.env.VITEST) return loadSidebarFresh(userEmail, scope);
+  return unstable_cache(() => loadSidebarFresh(userEmail, scope), ["sidebar-counts", userEmail, scopeKey(scope)], {
+    revalidate: 45,
+    tags: [SIDEBAR_CACHE_TAG],
+  })();
+}
+
+async function loadSidebarFresh(userEmail: string, scope: AccessScope): Promise<SidebarClient[]> {
   const scoped = clientIdWhere(scope);
   const [clients, replyCounts, unreadRows, messageCounts] = await Promise.all([
     prisma.client.findMany({
@@ -127,6 +145,7 @@ export async function markThreadsRead(userEmail: string, clientId: string, amId?
       update: { lastReadAt: now, amId: amId ?? null },
     });
   }
+  revalidateSidebar();
 }
 
 export async function markClientRead(userEmail: string, clientId: string) {
@@ -138,8 +157,11 @@ export async function markClientRead(userEmail: string, clientId: string) {
 }
 
 export async function hasSampleMessages(scope: AccessScope) {
-  const count = await prisma.message.count({ where: { sample: true, ...clientIdWhere(scope) } });
-  return count > 0;
+  const row = await prisma.message.findFirst({
+    where: { sample: true, ...clientIdWhere(scope) },
+    select: { id: true },
+  });
+  return Boolean(row);
 }
 
 export async function getClientPage(id: string, scope: AccessScope) {

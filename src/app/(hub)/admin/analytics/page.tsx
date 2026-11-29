@@ -1,5 +1,4 @@
 import { AdminAnalyticsView } from "@/components/admin-analytics";
-import { HubFrame } from "@/components/hub-frame";
 import { adminStatus } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { getAdminAnalytics } from "@/lib/sla/analytics";
@@ -41,7 +40,6 @@ export default async function AdminAnalyticsPage({
   ]);
 
   return (
-    <HubFrame>
       <AdminAnalyticsView
         data={data}
         hours={settings.hours}
@@ -53,7 +51,6 @@ export default async function AdminAnalyticsPage({
         ams={ams}
         clients={clients}
       />
-    </HubFrame>
   );
 }
 
