@@ -86,6 +86,7 @@ export async function saveBotDraft(input: {
     source: "bot" as const,
     notesForAm: input.notes_for_am,
     sources: (input.sources ?? []) as Prisma.InputJsonValue,
+    originalBody: input.body,
   };
   const row = existing
     ? await prisma.outboundMessage.update({ where: { id: existing.id }, data })

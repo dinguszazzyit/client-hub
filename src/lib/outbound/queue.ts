@@ -133,7 +133,7 @@ export async function discardOutbound(input: { viewer: Viewer; clientId: string;
     where: { id: input.outboundId, clientId: input.clientId, threadId: input.threadId, status: "draft" },
   });
   if (!existing) return { ok: false as const, status: 404, error: "Draft not found" };
-  await prisma.outboundMessage.delete({ where: { id: existing.id } });
+  await prisma.outboundMessage.update({ where: { id: existing.id }, data: { status: "discarded" } });
   const remaining = await prisma.outboundMessage.count({
     where: { threadId: input.threadId, source: "bot", status: "draft" },
   });

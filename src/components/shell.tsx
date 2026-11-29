@@ -8,11 +8,16 @@ import { applyClientFilters, compareSquads, parseFilters, type SidebarClient } f
 const fieldClass =
   "w-full rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-sm text-[#f6f1ea] outline-none placeholder:text-[#9c948a] focus:border-[#e7c08a]";
 
+function adminLink(active: boolean) {
+  return `rounded-lg px-2.5 py-2 text-sm ${active ? "bg-white/10 text-white" : "text-[#d9d0c6] hover:bg-white/5"}`;
+}
+
 export function Shell({
   clients,
   actor,
   devBypass,
   hasSample,
+  isAdmin = false,
   accountSlot,
   children,
 }: {
@@ -20,6 +25,7 @@ export function Shell({
   actor: { email: string; name: string };
   devBypass: boolean;
   hasSample: boolean;
+  isAdmin?: boolean;
   accountSlot: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -57,6 +63,16 @@ export function Shell({
               <div className="mt-1 text-[11px] uppercase tracking-[0.16em] text-[#b7aea3]">Dingus &amp; Zazzy</div>
             </div>
           </div>
+          {isAdmin ? (
+            <nav className="mt-4 flex flex-col gap-1" aria-label="Admin">
+              <Link href="/admin/analytics" className={adminLink(pathname.startsWith("/admin/analytics"))}>
+                Admin dashboard
+              </Link>
+              <Link href="/admin/sla" className={adminLink(pathname.startsWith("/admin/sla"))}>
+                Reply window
+              </Link>
+            </nav>
+          ) : null}
           <form key={params.toString()} action={pathname} method="get" className="mt-4 space-y-2">
             {params.get("q") ? <input type="hidden" name="q" value={params.get("q") ?? ""} /> : null}
             <input

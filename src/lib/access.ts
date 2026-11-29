@@ -59,6 +59,12 @@ export function clientIdWhere(scope: AccessScope): { clientId: { in: string[] } 
   return { clientId: { in: scope.ids } };
 }
 
+export function adminStatus(viewer: Viewer): 200 | 401 | 403 {
+  if (viewer.kind === "anonymous") return 401;
+  if (viewer.kind !== "admin") return 403;
+  return 200;
+}
+
 export function canApproveClient(viewer: Viewer, clientId: string) {
   if (!isAgencyEmail(viewer.kind === "anonymous" ? "" : viewer.email)) return false;
   return canAccessClient(scopeFromViewer(viewer), clientId);
