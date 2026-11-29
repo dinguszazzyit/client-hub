@@ -88,6 +88,8 @@ export default async function ClientPage({ params }: Params) {
               cc: splitAddresses(item.cc),
               notesForAm: item.notesForAm,
               source: item.source,
+              missiveSyncStatus: item.missiveSyncStatus,
+              missiveSyncError: item.missiveSyncError,
               sources: Array.isArray(item.sources) ? (item.sources as { title?: string; url?: string }[]) : [],
             }))}
           messages={messages}
