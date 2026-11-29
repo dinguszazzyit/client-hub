@@ -73,6 +73,21 @@ export function applyClientFilters(clients: SidebarClient[], filters: ClientFilt
   });
 }
 
+export const THREAD_FILTERS = ["unread", "waiting", "waiting7", "waiting10"] as const;
+export type ThreadFilter = (typeof THREAD_FILTERS)[number];
+
+export function parseThreadFilter(value: string | null | undefined): ThreadFilter | null {
+  if (value === "unread" || value === "waiting" || value === "waiting7" || value === "waiting10") return value;
+  return null;
+}
+
+export function threadFilterLabel(filter: ThreadFilter) {
+  if (filter === "unread") return "Unread";
+  if (filter === "waiting") return "Waiting";
+  if (filter === "waiting7") return "Waiting 7+ days";
+  return "Waiting 10+ days";
+}
+
 export function compareSquads(a: string, b: string) {
   const rank = (squad: string) => {
     const numbered = squad.match(/squad\s*(\d+)/i);

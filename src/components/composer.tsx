@@ -43,6 +43,7 @@ export function Composer({
   marks = [],
   selectedThreadId,
   onThreadChange,
+  onThreadOpen,
 }: {
   clientId: string;
   threads: ThreadOption[];
@@ -52,6 +53,7 @@ export function Composer({
   marks?: ThreadMarkView[];
   selectedThreadId?: string | null;
   onThreadChange?: (threadId: string) => void;
+  onThreadOpen?: (threadId: string) => void;
 }) {
   const router = useRouter();
   const missive = threads.filter((thread) => channelForPlatform(thread.platform));
@@ -77,7 +79,7 @@ export function Composer({
   const fromOptions = optionsFor(selected, aliases, fallbackAddress, botDraft?.fromAddress);
   const blocked = (channel === "missive_email" && !fromAddress) || (channel === "quo_sms" && !selected?.quoPhoneNumberId);
 
-  function chooseThread(id: string) {
+  function chooseThread(id: string, opened = false) {
     const thread = missive.find((item) => item.id === id) ?? null;
     if (!thread) return;
     const next = fieldsFor(botDrafts, id, thread, fallbackAddress);
@@ -91,6 +93,7 @@ export function Composer({
     setMessage("");
     setConfirming(false);
     onThreadChange?.(id);
+    if (opened) onThreadOpen?.(id);
   }
 
   useEffect(() => {
@@ -103,7 +106,9 @@ export function Composer({
   if (missive.length === 0) {
     return (
       <section className="rounded-2xl border border-dashed border-line bg-card px-4 py-4 text-sm text-[#6f675e]">
-        No client channel thread yet. ClickUp is internal only and is never a place to message a client.
+        {threads.length > 0
+          ? "None of the threads in this list can take a reply from here."
+          : "No client channel thread yet. ClickUp is internal only and is never a place to message a client."}
       </section>
     );
   }
@@ -171,7 +176,7 @@ export function Composer({
           Thread
           <select
             value={threadId}
-            onChange={(event) => chooseThread(event.target.value)}
+            onChange={(event) => chooseThread(event.target.value, true)}
             className="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink"
           >
             {missive.map((thread) => (

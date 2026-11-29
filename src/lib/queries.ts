@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { revalidateSidebar, SIDEBAR_CACHE_TAG } from "@/lib/sidebar-cache";
 import { clientIdWhere, clientWhere, type AccessScope } from "@/lib/access";
-import { channelTokens, type SidebarClient } from "@/lib/filters";
+import { channelTokens, type SidebarClient, type ThreadFilter } from "@/lib/filters";
 import { countableClientThread } from "@/lib/triage/marks";
 
 export { revalidateSidebar, SIDEBAR_CACHE_TAG } from "@/lib/sidebar-cache";
@@ -71,6 +72,55 @@ async function loadSidebarFresh(userEmail: string, scope: AccessScope): Promise<
   });
 }
 
+/** Open client threads still waiting on us. Shared by the sidebar badge and the waiting lists. */
+const WAITING_MATCH = Prisma.sql`
+  t.needs_reply = true
+  AND t.status = 'open'
+  AND t.client_id IS NOT NULL
+  AND ${countableClientThread("t")}
+`;
+
+const WAITING_7 = Prisma.sql`
+  t.last_inbound_at IS NOT NULL
+  AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '7 days'
+`;
+
+const WAITING_10 = Prisma.sql`
+  t.last_inbound_at IS NOT NULL
+  AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '10 days'
+`;
+
+/** Requires the `thread_reads r` join. Shared by the unread badge and the unread list. */
+const UNREAD_MATCH = Prisma.sql`
+  t.client_id IS NOT NULL
+  AND ${countableClientThread("t")}
+  AND (
+    EXISTS (
+      SELECT 1 FROM messages m
+      WHERE m.thread_id = t.id
+        AND m.direction = 'inbound'
+        AND m.sent_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+    )
+    OR EXISTS (
+      SELECT 1 FROM outbound_messages o
+      WHERE o.thread_id = t.id
+        AND o.source = 'bot'
+        AND o.status = 'draft'
+        AND o.created_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+    )
+    OR EXISTS (
+      SELECT 1 FROM task_requests tr
+      WHERE tr.thread_id = t.id
+        AND tr.status = 'ready'
+        AND tr.updated_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
+    )
+  )
+`;
+
+function readJoin(userEmail: string) {
+  return Prisma.sql`LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.user_email = ${userEmail}`;
+}
+
 async function waitingByClient(scope: AccessScope) {
   if (scope.kind === "none" || (scope.kind === "clients" && scope.ids.length === 0)) return [];
   const scopeSql =
@@ -79,19 +129,10 @@ async function waitingByClient(scope: AccessScope) {
     SELECT
       t.client_id AS "clientId",
       COUNT(*)::int AS waiting,
-      COUNT(*) FILTER (
-        WHERE t.last_inbound_at IS NOT NULL
-          AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '7 days'
-      )::int AS "waiting7",
-      COUNT(*) FILTER (
-        WHERE t.last_inbound_at IS NOT NULL
-          AND (t.last_inbound_at AT TIME ZONE 'UTC') <= NOW() - INTERVAL '10 days'
-      )::int AS "waiting10"
+      COUNT(*) FILTER (WHERE ${WAITING_7})::int AS "waiting7",
+      COUNT(*) FILTER (WHERE ${WAITING_10})::int AS "waiting10"
     FROM threads t
-    WHERE t.needs_reply = true
-      AND t.status = 'open'
-      AND t.client_id IS NOT NULL
-      AND ${countableClientThread("t")}
+    WHERE ${WAITING_MATCH}
       ${scopeSql}
     GROUP BY t.client_id
   `;
@@ -106,45 +147,64 @@ async function unreadThreadCounts(userEmail: string, scope: AccessScope) {
   return prisma.$queryRaw<{ clientId: string; count: number }[]>`
     SELECT t.client_id AS "clientId", COUNT(*)::int AS count
     FROM threads t
-    LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.user_email = ${userEmail}
-    WHERE t.client_id IS NOT NULL
-      AND ${countableClientThread("t")}
+    ${readJoin(userEmail)}
+    WHERE ${UNREAD_MATCH}
       ${scopeSql}
-      AND (
-        EXISTS (
-          SELECT 1 FROM messages m
-          WHERE m.thread_id = t.id
-            AND m.direction = 'inbound'
-            AND m.sent_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
-        )
-        OR EXISTS (
-          SELECT 1 FROM outbound_messages o
-          WHERE o.thread_id = t.id
-            AND o.source = 'bot'
-            AND o.status = 'draft'
-            AND o.created_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
-        )
-        OR EXISTS (
-          SELECT 1 FROM task_requests tr
-          WHERE tr.thread_id = t.id
-            AND tr.status = 'ready'
-            AND tr.updated_at > COALESCE(r.last_read_at, TIMESTAMP '1970-01-01')
-        )
-      )
     GROUP BY t.client_id
   `;
 }
 
-export async function markThreadsRead(userEmail: string, clientId: string, amId?: string | null) {
-  const threads = await prisma.thread.findMany({ where: { clientId }, select: { id: true } });
-  const now = new Date();
-  for (const thread of threads) {
-    await prisma.threadRead.upsert({
-      where: { userEmail_threadId: { userEmail, threadId: thread.id } },
-      create: { userEmail, threadId: thread.id, amId: amId ?? null, lastReadAt: now },
-      update: { lastReadAt: now, amId: amId ?? null },
-    });
+async function threadsInOrder(ids: string[]) {
+  if (ids.length === 0) return [];
+  const found = await prisma.thread.findMany({ where: { id: { in: ids } } });
+  const rank = new Map(ids.map((id, index) => [id, index]));
+  return found.sort((left, right) => (rank.get(left.id) ?? 0) - (rank.get(right.id) ?? 0));
+}
+
+/** One client's threads for a sidebar badge. The WHERE clause is the badge definition, so the length matches the count. */
+export async function listFilteredThreads(clientId: string, filter: ThreadFilter, userEmail: string) {
+  if (filter === "unread") {
+    const rows = await prisma.$queryRaw<{ id: string }[]>`
+      SELECT t.id
+      FROM threads t
+      ${readJoin(userEmail)}
+      WHERE t.client_id = ${clientId}
+        AND ${UNREAD_MATCH}
+      ORDER BY t.last_activity_at DESC NULLS LAST, t.id ASC
+    `;
+    return threadsInOrder(rows.map((row) => row.id));
   }
+
+  const age =
+    filter === "waiting7" ? Prisma.sql`AND ${WAITING_7}` : filter === "waiting10" ? Prisma.sql`AND ${WAITING_10}` : Prisma.empty;
+  // needs_reply plus last_inbound_at is the leading edge of threads_needs_reply_last_inbound_at_idx.
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT t.id
+    FROM threads t
+    WHERE t.client_id = ${clientId}
+      AND ${WAITING_MATCH}
+      ${age}
+    ORDER BY t.last_inbound_at ASC NULLS LAST, t.id ASC
+  `;
+  return threadsInOrder(rows.map((row) => row.id));
+}
+
+export async function markThreadRead(userEmail: string, threadId: string, amId?: string | null) {
+  await markThreadsRead(userEmail, [threadId], amId);
+}
+
+/** One INSERT … ON CONFLICT for the whole set. Opening a client does not call this. */
+export async function markThreadsRead(userEmail: string, threadIds: string[], amId?: string | null) {
+  const ids = [...new Set(threadIds)];
+  if (ids.length === 0) return;
+  const now = new Date();
+  const rows = ids.map((threadId) => Prisma.sql`(${randomUUID()}, ${userEmail}, ${amId ?? null}, ${threadId}, ${now})`);
+  await prisma.$executeRaw`
+    INSERT INTO thread_reads (id, user_email, am_id, thread_id, last_read_at)
+    VALUES ${Prisma.join(rows)}
+    ON CONFLICT (user_email, thread_id)
+    DO UPDATE SET last_read_at = EXCLUDED.last_read_at, am_id = EXCLUDED.am_id
+  `;
   revalidateSidebar();
 }
 
@@ -164,7 +224,11 @@ export async function hasSampleMessages(scope: AccessScope) {
   return Boolean(row);
 }
 
-export async function getClientPage(id: string, scope: AccessScope) {
+export async function getClientPage(
+  id: string,
+  scope: AccessScope,
+  view?: { filter?: ThreadFilter | null; userEmail?: string },
+) {
   if (scope.kind === "none" || (scope.kind === "clients" && !scope.ids.includes(id))) return null;
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const client = await prisma.client.findUnique({
@@ -176,6 +240,15 @@ export async function getClientPage(id: string, scope: AccessScope) {
     },
   });
   if (!client) return null;
+
+  const listedThreads =
+    view?.filter && view.userEmail
+      ? listFilteredThreads(id, view.filter, view.userEmail)
+      : prisma.thread.findMany({
+          where: { clientId: id, platform: { in: ["missive", "email", "quo", "slack", "teams", "monday"] } },
+          orderBy: { lastActivityAt: "desc" },
+          take: 20,
+        });
 
   const [messages, openThreads, lastInbound, lastOutbound, messages30, drafts, missiveThreads, outbound, taskRequests, aliasRows] = await Promise.all([
     prisma.message.findMany({
@@ -205,11 +278,7 @@ export async function getClientPage(id: string, scope: AccessScope) {
       orderBy: { createdAt: "desc" },
       take: 6,
     }),
-    prisma.thread.findMany({
-      where: { clientId: id, platform: { in: ["missive", "email", "quo", "slack", "teams", "monday"] } },
-      orderBy: { lastActivityAt: "desc" },
-      take: 20,
-    }),
+    listedThreads,
     prisma.outboundMessage.findMany({
       where: { clientId: id, status: { not: "sent" } },
       orderBy: { createdAt: "desc" },

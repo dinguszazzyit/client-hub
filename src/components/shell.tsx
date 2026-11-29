@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
-import { applyClientFilters, compareSquads, parseFilters, type SidebarClient } from "@/lib/filters";
+import { applyClientFilters, compareSquads, parseFilters, parseThreadFilter, type SidebarClient, type ThreadFilter } from "@/lib/filters";
 
 const fieldClass =
   "w-full rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-sm text-[#f6f1ea] outline-none placeholder:text-[#9c948a] focus:border-[#e7c08a]";
@@ -12,12 +12,39 @@ function adminLink(active: boolean) {
   return `rounded-lg px-2.5 py-2 text-sm ${active ? "bg-white/10 text-white" : "text-[#d9d0c6] hover:bg-white/5"}`;
 }
 
-function CountBadge({ count, label, title, className }: { count: number; label: string; title: string; className: string }) {
+function clientHref(id: string, search: { toString(): string }, filter?: ThreadFilter) {
+  const next = new URLSearchParams(search.toString());
+  if (filter) next.set("filter", filter);
+  else next.delete("filter");
+  const query = next.toString();
+  return `/clients/${id}${query ? `?${query}` : ""}`;
+}
+
+function CountBadge({
+  href,
+  count,
+  label,
+  title,
+  className,
+  current,
+}: {
+  href: string;
+  count: number;
+  label: string;
+  title: string;
+  className: string;
+  current: boolean;
+}) {
   if (count < 1) return null;
   return (
-    <span title={title} className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${className}`}>
+    <Link
+      href={href}
+      title={title}
+      aria-current={current ? "true" : undefined}
+      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none hover:underline ${current ? "ring-1 ring-white" : ""} ${className}`}
+    >
       {count} {label}
-    </span>
+    </Link>
   );
 }
 
@@ -58,7 +85,7 @@ export function Shell({
   useEffect(() => {
     document.querySelector("[aria-current='page']")?.scrollIntoView({ block: "center" });
   }, [activeId]);
-  const query = params.toString();
+  const threadFilter = parseThreadFilter(params.get("filter"));
   const filtersActive = Boolean(filters.cq || filters.am || filters.squad || filters.channel || filters.unread || filters.needsReply);
 
   return (
@@ -87,6 +114,7 @@ export function Shell({
           ) : null}
           <form key={params.toString()} action={pathname} method="get" className="mt-4 space-y-2">
             {params.get("q") ? <input type="hidden" name="q" value={params.get("q") ?? ""} /> : null}
+            {threadFilter ? <input type="hidden" name="filter" value={threadFilter} /> : null}
             <input
               name="cq"
               defaultValue={filters.cq}
@@ -133,7 +161,10 @@ export function Shell({
                 Apply
               </button>
               {filtersActive ? (
-                <Link href={pathname} className="text-[#b7aea3] underline-offset-2 hover:underline">
+                <Link
+                  href={threadFilter ? `${pathname}?filter=${threadFilter}` : pathname}
+                  className="text-[#b7aea3] underline-offset-2 hover:underline"
+                >
                   Clear
                 </Link>
               ) : null}
@@ -163,46 +194,70 @@ export function Shell({
                 {(groups.get(squad) ?? []).map((client) => {
                   const active = client.id === activeId;
                   const am = client.ams.map((person) => person.name.split(" ")[0]).join(", ");
+                  const badgeFilter = active ? threadFilter : null;
+                  const open = clientHref(client.id, params);
                   return (
-                    <li key={client.id}>
-                      <Link
-                        href={`/clients/${client.id}${query ? `?${query}` : ""}`}
-                        aria-current={active ? "page" : undefined}
-                        className={`flex items-start gap-2 rounded-lg px-2 py-2 ${active ? "bg-white/10" : "hover:bg-white/5"}`}
-                      >
+                    <li key={client.id} className={`rounded-lg ${active ? "bg-white/10" : "hover:bg-white/5"}`}>
+                      <Link href={open} aria-current={active ? "page" : undefined} className="flex items-start gap-2 px-2 pt-2">
                         <span className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${client.unread ? "bg-[#e7a07a]" : "bg-transparent"}`} aria-hidden />
-                        <span className="min-w-0 flex-1">
-                          <span className={`block truncate text-sm ${client.unread ? "font-semibold text-white" : ""} ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>{client.name}</span>
-                          {client.unreadCount > 0 || client.needsReply > 0 ? (
-                            <span className="mt-1 flex flex-wrap gap-1">
-                              <CountBadge
-                                count={client.unreadCount}
-                                label="unread"
-                                title="New since you last opened this client: a message from them, a bot draft, or a task ready to review."
-                                className="bg-[#e7a07a] text-[#1c1915]"
-                              />
-                              <CountBadge
-                                count={client.needsReply}
-                                label="waiting"
-                                title="The client wrote last. Nobody on our side has replied yet. On time, due soon, and overdue are on the home page."
-                                className="bg-brass text-[#f6f1ea]"
-                              />
-                            </span>
-                          ) : null}
-                          {client.waiting7 > 0 ? (
-                            <span className="mt-1 block text-[11px] leading-snug text-[#e7c4bc]">
-                              Waiting 7+ days: {client.waiting7}
-                              {client.waiting10 > 0 ? ` · 10+ days: ${client.waiting10}` : ""}
-                            </span>
-                          ) : null}
-                          <span className="block truncate text-[11px] text-[#b7aea3]">
-                            {am || "Unassigned"}
-                            {client.preferredChannel ? ` · ${client.preferredChannel}` : ""}
-                            {client.status !== "active" ? ` · ${client.status}` : ""}
-                            {client.hasMessages ? "" : " · No messages yet"}
-                          </span>
+                        <span className={`min-w-0 flex-1 truncate text-sm ${client.unread ? "font-semibold text-white" : ""} ${client.status === "active" ? "" : "text-[#cfc6bc]"}`}>
+                          {client.name}
                         </span>
                       </Link>
+                      <div className="pb-2 pl-[22px] pr-2">
+                        {client.unreadCount > 0 || client.needsReply > 0 ? (
+                          <span className="mt-1 flex flex-wrap gap-1">
+                            <CountBadge
+                              href={clientHref(client.id, params, "unread")}
+                              count={client.unreadCount}
+                              label="unread"
+                              title="New since you last opened the thread: a message from them, a bot draft, or a task ready to review."
+                              className="bg-[#e7a07a] text-[#1c1915]"
+                              current={badgeFilter === "unread"}
+                            />
+                            <CountBadge
+                              href={clientHref(client.id, params, "waiting")}
+                              count={client.needsReply}
+                              label="waiting"
+                              title="The client wrote last. Nobody on our side has replied yet. On time, due soon, and overdue are on the home page."
+                              className="bg-brass text-[#f6f1ea]"
+                              current={badgeFilter === "waiting"}
+                            />
+                          </span>
+                        ) : null}
+                        {client.waiting7 > 0 ? (
+                          <p className="mt-1 text-[11px] leading-snug text-[#e7c4bc]">
+                            <Link
+                              href={clientHref(client.id, params, "waiting7")}
+                              title="Open threads waiting at least 7 days. Threads waiting 10 or more days are included."
+                              aria-current={badgeFilter === "waiting7" ? "true" : undefined}
+                              className={`underline-offset-2 hover:underline ${badgeFilter === "waiting7" ? "underline" : ""}`}
+                            >
+                              Waiting 7+ days: {client.waiting7}
+                            </Link>
+                            {client.waiting10 > 0 ? (
+                              <>
+                                {" ("}
+                                <Link
+                                  href={clientHref(client.id, params, "waiting10")}
+                                  title="Open threads waiting at least 10 days. This count is already included in 7+ days."
+                                  aria-current={badgeFilter === "waiting10" ? "true" : undefined}
+                                  className={`underline-offset-2 hover:underline ${badgeFilter === "waiting10" ? "underline" : ""}`}
+                                >
+                                  10+ days: {client.waiting10}
+                                </Link>
+                                {")"}
+                              </>
+                            ) : null}
+                          </p>
+                        ) : null}
+                        <Link href={open} className="mt-0.5 block truncate text-[11px] text-[#b7aea3]">
+                          {am || "Unassigned"}
+                          {client.preferredChannel ? ` · ${client.preferredChannel}` : ""}
+                          {client.status !== "active" ? ` · ${client.status}` : ""}
+                          {client.hasMessages ? "" : " · No messages yet"}
+                        </Link>
+                      </div>
                     </li>
                   );
                 })}
