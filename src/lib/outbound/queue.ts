@@ -4,6 +4,7 @@ import { canApproveClient, isAgencyEmail } from "@/lib/access";
 import { draftRecipients } from "@/lib/missive/draft";
 import { joinAddresses, splitAddresses } from "@/lib/outbound/addresses";
 import { channelForPlatform, isDzEmail } from "@/lib/outbound/policy";
+import { removeMissiveDraft, syncMissiveDraft } from "@/lib/missive/mirror-draft";
 
 export async function queueOutbound(input: {
   viewer: Viewer;
@@ -67,6 +68,9 @@ export async function queueOutbound(input: {
     });
     if (approved) {
       await prisma.thread.update({ where: { id: thread.id }, data: { draftStatus: null, draftingStartedAt: null } });
+      await removeMissiveDraft(row.id);
+    } else {
+      await syncMissiveDraft(row.id);
     }
     return { ok: true as const, status: 200, id: row.id, outboundStatus: row.status, channel };
   }
@@ -85,6 +89,8 @@ export async function queueOutbound(input: {
       approvedAt: approved ? new Date() : null,
     },
   });
+  if (approved) await removeMissiveDraft(row.id);
+  else await syncMissiveDraft(row.id);
   return { ok: true as const, status: 201, id: row.id, outboundStatus: row.status, channel };
 }
 
@@ -134,6 +140,7 @@ export async function discardOutbound(input: { viewer: Viewer; clientId: string;
   });
   if (!existing) return { ok: false as const, status: 404, error: "Draft not found" };
   await prisma.outboundMessage.update({ where: { id: existing.id }, data: { status: "discarded" } });
+  await removeMissiveDraft(existing.id);
   const remaining = await prisma.outboundMessage.count({
     where: { threadId: input.threadId, source: "bot", status: "draft" },
   });

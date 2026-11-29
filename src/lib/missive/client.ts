@@ -25,7 +25,7 @@ export function createMissiveClient(opts?: {
   const maxAttempts = opts?.maxAttempts ?? 6;
   const base = (process.env.MISSIVE_API_BASE || "https://public.missiveapp.com").replace(/\/$/, "");
 
-  async function request<T>(path: string, init: { method: "GET" | "POST" | "PATCH"; body?: unknown }): Promise<T> {
+  async function request<T>(path: string, init: { method: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown }): Promise<T> {
     if (!token) {
       throw new MissiveApiError(0, "MISSIVE_API_TOKEN is not set");
     }
@@ -64,5 +64,6 @@ export function createMissiveClient(opts?: {
     get: (path) => request(path, { method: "GET" }),
     post: (path, body) => request(path, { method: "POST", body }),
     patch: (path, body) => request(path, { method: "PATCH", body }),
+    delete: (path) => request(path, { method: "DELETE" }),
   };
 }

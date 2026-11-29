@@ -3,6 +3,7 @@ export type MissiveDraftInput = {
   bodyHtml: string;
   from: { name: string; address: string };
   to: { name?: string; address: string }[];
+  cc?: { name?: string; address: string }[];
   conversationId: string;
   organizationId?: string;
 };
@@ -23,6 +24,14 @@ export function buildMissiveDraftPayload(input: MissiveDraftInput) {
     conversation: input.conversationId,
     send: false,
     quote_previous_message: false,
+    ...(input.cc && input.cc.length > 0
+      ? {
+          cc_fields: input.cc.map((recipient) => ({
+            address: recipient.address,
+            ...(recipient.name ? { name: recipient.name } : {}),
+          })),
+        }
+      : {}),
   };
   if (input.organizationId) drafts.organization = input.organizationId;
   assertDraftWillNotSend(drafts);

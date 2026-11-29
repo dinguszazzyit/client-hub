@@ -1,6 +1,7 @@
 "use client";
 
 import { MarkThread, type ThreadMarkView } from "@/components/mark-thread";
+import { MissiveDraftStatus } from "@/components/missive-draft-status";
 import { platformLabel } from "@/lib/constants";
 import { MISSING_REPLY_FROM_ERROR } from "@/lib/missive/reply-from";
 import { splitAddresses, unescapeNewlines } from "@/lib/outbound/addresses";
@@ -29,6 +30,8 @@ type BotDraft = {
   notesForAm: string | null;
   sources: { title?: string; url?: string }[];
   source: string;
+  missiveSyncStatus?: string | null;
+  missiveSyncError?: string | null;
 };
 
 export function Composer({
@@ -145,11 +148,12 @@ export function Composer({
 
   return (
     <section className="rounded-2xl border border-line bg-card p-4 shadow-card">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="font-display text-xl text-ink">Reply</h2>
         {drafting ? <span className="rounded-full bg-[#f8efdc] px-2 py-0.5 text-xs text-[#8a5a16]">Drafting…</span> : null}
         {botDraft ? <span className="rounded-full bg-[#e5f2ef] px-2 py-0.5 text-xs text-moss">Draft ready</span> : null}
-        <p className="text-xs text-[#6f675e]">Save a draft, or confirm a send. Delivery happens only after approval, from the cron worker.</p>
+        {botDraft ? <MissiveDraftStatus outboundId={botDraft.id} status={botDraft.missiveSyncStatus ?? null} error={botDraft.missiveSyncError} /> : null}
+        <p className="text-xs text-[#6f675e] sm:ml-auto">Save a draft, or confirm a send. Delivery happens only after approval, from the cron worker.</p>
       </div>
       {blocked ? (
         <p className="mt-3 text-sm text-clay" role="alert">

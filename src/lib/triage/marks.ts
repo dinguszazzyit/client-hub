@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { canAccessClient, scopeFromViewer, type Viewer } from "@/lib/access";
 import { prisma } from "@/lib/prisma";
 import { type MarkKind } from "@/lib/triage/kinds";
+import { removeMissiveDraft } from "@/lib/missive/mirror-draft";
 
 export { MARK_KINDS, MARK_LABEL, isMarkKind, type MarkKind } from "@/lib/triage/kinds";
 
@@ -19,6 +20,14 @@ export async function setThreadMark(viewer: Viewer, threadId: string, kind: Mark
     create: { threadId, kind, markedByEmail: allowed.email },
     update: { kind, markedByEmail: allowed.email, markedAt: new Date() },
   });
+  const drafts = await prisma.outboundMessage.findMany({
+    where: { threadId, status: "draft" },
+    select: { id: true, missiveDraftId: true },
+  });
+  for (const draft of drafts) {
+    if (draft.missiveDraftId) await removeMissiveDraft(draft.id);
+    else await prisma.outboundMessage.update({ where: { id: draft.id }, data: { missiveSyncStatus: "skipped", missiveSyncError: null } });
+  }
   return { ok: true as const, mark };
 }
 

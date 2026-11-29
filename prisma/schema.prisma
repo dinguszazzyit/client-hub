@@ -270,6 +270,10 @@ model OutboundMessage {
   error           String?   @db.Text
   attempts        Int       @default(0)
   originalBody    String?   @map("original_body") @db.Text
+  missiveDraftId  String?   @map("missive_draft_id")
+  missiveSyncStatus String? @map("missive_sync_status")
+  missiveSyncError String?  @map("missive_sync_error") @db.Text
+  missiveSyncedAt DateTime? @map("missive_synced_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 

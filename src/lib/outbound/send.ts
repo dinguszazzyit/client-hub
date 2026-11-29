@@ -6,6 +6,7 @@ import { replyFromName } from "@/lib/missive/reply-from";
 import { NOT_CONNECTED, assertMissiveSendFrom } from "@/lib/outbound/policy";
 import { splitAddresses } from "@/lib/outbound/addresses";
 import { writeBackSentReply } from "@/lib/missive/writeback";
+import { removeMissiveDraft } from "@/lib/missive/mirror-draft";
 import { sendQuoMessage } from "@/lib/quo/client";
 
 const STALE_SENDING_MS = 10 * 60 * 1000;
@@ -89,6 +90,7 @@ export async function sendApprovedOutbound(sender: OutboundSender = defaultSende
         data: { status: "sent", sentAt: now, externalId: result.externalId, error: null },
       });
       if (row.channel === "missive_email") {
+        await removeMissiveDraft(row.id);
         await writeBackSentReply({
           conversationId: row.thread.externalId,
           actor: row.approvedByEmail || "an account manager",

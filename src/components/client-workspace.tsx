@@ -28,6 +28,8 @@ type BotDraft = {
   notesForAm: string | null;
   sources: { title?: string; url?: string }[];
   source: string;
+  missiveSyncStatus?: string | null;
+  missiveSyncError?: string | null;
 };
 
 export function ClientWorkspace({
